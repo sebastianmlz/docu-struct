@@ -46,11 +46,11 @@ router = APIRouter()
     "/process",
     response_model=DocumentProcessResponse,
     status_code=status.HTTP_200_OK,
-    summary="Analizar Documento Heterogéneo (PDF)",
+    summary="Procesar un PDF",
     description=(
-        "Ingesta un archivo PDF de hasta 10 páginas, rasteriza visualmente cada página en memoria "
-        "y ejecuta inferencia multimodal con LangChain LCEL para resolver tablas partidas, "
-        "bloques polimórficos y celdas censuradas."
+        "Recibe un PDF de hasta 10 páginas, convierte cada página en imagen y la manda al modelo "
+        "multimodal. Devuelve las tablas (unidas si estaban cortadas entre páginas), los documentos "
+        "de identidad, las firmas y el texto de cada página."
     ),
 )
 async def process_document(

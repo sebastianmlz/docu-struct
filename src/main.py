@@ -52,7 +52,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    description="Microservicio industrial para extracción forense y estructuración de documentos heterogéneos.",
+    description="Extrae tablas, documentos de identidad, firmas y texto de PDFs y los devuelve en JSON.",
     lifespan=lifespan,
     docs_url="/docs",
     redoc_url="/redoc",
