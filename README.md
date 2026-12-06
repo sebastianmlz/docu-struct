@@ -223,4 +223,4 @@ El repositorio incluye dos flujos automatizados de integracion y entrega continu
 
 ## Licencia
 
-Este proyecto se distribuye bajo terminos de uso privado para practicas de ingenieria y desarrollo de software industrial.
+© 2026 Sebastián Méndez López. Todos los derechos reservados.
