@@ -47,7 +47,8 @@ docu-struct/
 │   │   └── static/            # Cliente JavaScript nativo ES6 (sin dependencias Node.js)
 │   └── utils/
 │       └── image_utils.py     # Utilidades de codificacion Base64 y optimizacion de imagen
-├── tests/                     # Suite de 81 pruebas automatizadas (unitarias, integracion, resiliencia)
+├── docs/                      # Manual tecnico de arquitectura (.docx)
+├── tests/                     # Suite de 87 pruebas automatizadas (unitarias, integracion, resiliencia)
 ├── Dockerfile                 # Imagen multi-stage de produccion con usuario no-root (appuser)
 ├── docker-compose.yml         # Orquestacion de contenedor con limites de CPU y memoria
 ├── pyproject.toml             # Configuracion de Ruff, Pytest y Coverage
@@ -157,7 +158,7 @@ docker run -d -p 8000:8000 --env-file .env --name docu-struct docu-struct:latest
 
 ## Calidad de Codigo y Pruebas Automatizadas
 
-El proyecto incluye 51 pruebas automatizadas que cubren esquemas de datos, conversion de documentos, cadenas LCEL, reconciliacion tabular, endpoints HTTP y hardening de seguridad.
+El proyecto incluye 87 pruebas automatizadas que cubren esquemas de datos, conversion de documentos, cadenas LCEL, reconciliacion tabular, endpoints HTTP y hardening de seguridad.
 
 ### Ejecutar Suite de Pruebas con Cobertura
 
