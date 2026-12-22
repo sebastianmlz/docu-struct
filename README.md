@@ -2,18 +2,18 @@
 
 A service that reads PDFs of 1 to 10 pages and returns their content as JSON: tables, identity documents, signatures and stamps, headings and paragraphs, in the order they appear on the page.
 
-I built it for scanned documents that mix a bit of everything, such as an official resolution with a table that continues on the next page, a photocopy of an ID card in the middle and a stamped signature at the end.
+I built it for scanned documents that mix several things: for example, an official resolution with a table that continues on the next page, a photocopy of an ID card in the middle and a signature with a stamp at the end.
 
 ## How it works
 
-1. Each page of the PDF is converted to an image at 150 DPI with `pypdfium2`. Everything happens in memory, without writing files to disk.
-2. Each page is sent to a multimodal model (Gemini or OpenAI) through LangChain. The model returns the blocks on the page, and the response is validated with Pydantic models. If the API fails because of a temporary problem, the call is retried up to 4 times.
-3. Then a Python step, with no LLM involved, joins the tables that were split across pages:
+1. **PDF to images.** Each page is converted to an image at 150 DPI with `pypdfium2`, in memory, without writing files to disk.
+2. **Extraction.** Each page is sent to a multimodal model (Gemini or OpenAI) through LangChain. The model returns the blocks on the page, and the response is validated with Pydantic models. Temporary API errors are retried up to 4 times.
+3. **Joining tables.** A Python step, without the LLM, joins the tables that were split across pages:
    - If the lower part has the same headers, or has no headers but the same number of columns, its rows are added to the original table.
    - If the table was too wide and the missing columns appear separately, they are added as new columns.
    - If the continuation repeats the header as its first row, that row is dropped.
 
-Anything that can't be read because it is crossed out or covered is marked as `[DATO_CENSURADO]` ("redacted data"), without shifting the other cells in the row.
+Text that is crossed out or covered is marked as `[DATO_CENSURADO]` ("redacted data"), without shifting the other cells in the row.
 
 If you upload the same PDF twice, the second response comes from an in-memory cache and the model is not called again.
 
@@ -21,7 +21,7 @@ If you upload the same PDF twice, the second response comes from an in-memory ca
 
 Python, FastAPI, LangChain, Pydantic, pypdfium2, Docker and GitHub Actions.
 
-## Running it
+## Running it locally
 
 You need Python 3.10 or later (or Docker) and an API key for Gemini (Google AI Studio) or OpenAI.
 
@@ -35,7 +35,7 @@ The default model is `gemini-3.8-flash`. To use another one, set `OPENAI_MODEL`,
 
 The limits (file size, pages, DPI, requests per minute, cache, etc.) can also be changed with environment variables. They are all in `src/core/config.py`.
 
-Locally:
+With Python:
 
 ```bash
 python -m venv venv
@@ -75,17 +75,16 @@ Inside `data`, the response has:
 - `global_metadata`: title, date, folio number and issuing entity of the document.
 - `pages`: the blocks of each page, in reading order.
 
-Separately, `metrics` says how many pages were processed, how long it took and which model was used.
+Next to `data`, `metrics` says how many pages were processed, how long it took and which model was used.
 
 ## Limits and security
 
-Since the service accepts files from anyone, it:
+The service accepts files from anyone, so:
 
-- Checks that the file is really a PDF by its first bytes, not just by its extension.
-- Rejects pages with excessive dimensions.
-- Limits requests per IP, how many documents are processed at once and the maximum time per document (600 seconds by default).
-
-The Docker image runs as a non-root user.
+- The first bytes of the file are checked to make sure it is a PDF, not only the extension.
+- Pages with excessive dimensions are rejected.
+- There is a limit on requests per IP, on documents processed at once and on the time per document (600 seconds by default).
+- The Docker image runs as a non-root user.
 
 ## Tests and CI
 
