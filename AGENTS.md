@@ -33,8 +33,8 @@ src/docustruct/
   utils/      image helpers
   web/        web interface
 tests/        pytest
-scripts/      generators for sample PDFs and the technical manual
-docs/         technical manual and Git workflow
+scripts/      generators for sample PDFs
+docs/         Git workflow
 ```
 
 ## Conventions
