@@ -1,21 +1,8 @@
-.git
-.gitignore
-.dockerignore
-__pycache__
-*.pyc
-*.pyo
-*.pyd
-.pytest_cache
-.coverage
-htmlcov/
-venv/
-.venv/
-.env
-.env.*
-!.env.example
-tests/
-scripts/
-*.pdf
-*.log
-.DS_Store
-Thumbs.db
+# Allow list: only what the build needs, so secrets and local files never reach the image.
+*
+!pyproject.toml
+!uv.lock
+# pyproject.toml declares it as the package readme, and the build fails without it.
+!README.md
+!src/
+**/__pycache__
