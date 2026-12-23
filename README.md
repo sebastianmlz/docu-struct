@@ -93,9 +93,17 @@ uv run poe check      # lint, format check, types and tests
 uv run pytest --cov   # tests with coverage
 ```
 
-On every push or pull request to `main`, GitHub Actions runs Ruff (lint and format check), mypy and the tests on Python 3.12. It also starts the Docker image and checks that `/api/v1/health` responds.
+On every pull request to `main` and every push to it, GitHub Actions:
 
-When a `v*.*.*` tag is created, another workflow builds the image, scans it with Trivy and publishes it to GitHub Container Registry.
+- Runs the checks of `poe check` on Python 3.12.
+- Audits the runtime dependencies for known vulnerabilities.
+- If both pass, builds the Docker image once, starts it, checks that `/api/v1/health` responds and scans it with Trivy. The scan fails for critical or high vulnerabilities that have a fix.
+
+On a push to `main`, that same image is then published to GitHub Container Registry as `ghcr.io/sebastianmlz/docu-struct`, with the commit SHA as its tag. A weekly run repeats all three steps to find new vulnerabilities, and publishes nothing.
+
+A `v*.*.*` tag does not build an image. The [release](docs/git.md#releases) workflow adds the version tags to the image of that commit.
+
+A change to only the Markdown files in the root folder, or to `docs/`, skips all of this.
 
 ## Project layout
 
