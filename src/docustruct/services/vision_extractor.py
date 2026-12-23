@@ -5,15 +5,18 @@ document as untrusted input.
 """
 
 import asyncio
+import json
 import logging
 import random
 import re
+from functools import partial
 from typing import Any
 
 import httpx2
 from langchain_core.exceptions import ModelError
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableLambda
+from langchain_core.utils.json import parse_json_markdown
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
@@ -61,6 +64,21 @@ class OpenAIConfigurationError(VisionExtractionError):
 
 class ExtractionModelError(VisionExtractionError):
     """The model or the chain failed."""
+
+
+class UnfinishedAnswerError(VisionExtractionError):
+    """The model stopped before it finished its answer."""
+
+
+def _read_page(answer: dict[str, Any]) -> PageExtraction:
+    """The page in the model's message, only if the model finished it."""
+    # `answer["parsed"]` is not used: the Gemini client repairs incomplete JSON and drops what is missing.
+    raw = answer["raw"]
+    if raw.response_metadata.get("normalized_finish_reason") != "stop":
+        raise UnfinishedAnswerError
+    # The default parser of `parse_json_markdown` repairs incomplete JSON too. `json.loads` does not.
+    page = parse_json_markdown(raw.text, parser=partial(json.loads, strict=False))
+    return PageExtraction.model_validate(page)
 
 
 class PreviousPageContext(BaseModel):
@@ -257,7 +275,7 @@ class VisionExtractorService:
     def build_lcel_chain(self):
         """A chain that builds the messages and asks the model for a PageExtraction."""
         llm = self._get_llm()
-        structured_llm = llm.with_structured_output(PageExtraction)
+        structured_llm = llm.with_structured_output(PageExtraction, include_raw=True)
 
         chain = (
             RunnableLambda(
@@ -269,6 +287,7 @@ class VisionExtractorService:
                 )
             )
             | structured_llm
+            | RunnableLambda(_read_page)
         )
         return chain
 

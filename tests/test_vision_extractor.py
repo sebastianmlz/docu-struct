@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 from pydantic import SecretStr
 
@@ -25,6 +26,11 @@ from docustruct.services.vision_extractor import (
     PreviousPageContext,
     VisionExtractorService,
 )
+
+
+def model_answer(page):
+    """What `with_structured_output(include_raw=True)` returns for a finished answer with this page."""
+    return {"raw": AIMessage(page.model_dump_json(), response_metadata={"normalized_finish_reason": "stop"})}
 
 
 def test_missing_api_key_raises_configuration_error():
@@ -189,7 +195,7 @@ async def test_aextract_page_returns_the_model_blocks():
     )
 
     mock_llm = MagicMock()
-    mock_llm.with_structured_output.return_value = RunnableLambda(lambda _: expected_page)
+    mock_llm.with_structured_output.return_value = RunnableLambda(lambda _: model_answer(expected_page))
 
     service = VisionExtractorService(llm_instance=mock_llm)
     result = await service.aextract_page(
@@ -221,7 +227,7 @@ async def test_aextract_page_async_success_with_mock():
     )
 
     async def async_runner(_):
-        return expected_page
+        return model_answer(expected_page)
 
     mock_llm = MagicMock()
     mock_llm.with_structured_output.return_value = RunnableLambda(async_runner)
@@ -247,7 +253,7 @@ async def test_page_number_normalization_if_model_returns_mismatch(caplog):
     )
 
     mock_llm = MagicMock()
-    mock_llm.with_structured_output.return_value = RunnableLambda(lambda _: mismatched_page)
+    mock_llm.with_structured_output.return_value = RunnableLambda(lambda _: model_answer(mismatched_page))
 
     service = VisionExtractorService(llm_instance=mock_llm)
     result = await service.aextract_page(
