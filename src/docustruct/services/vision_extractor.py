@@ -10,6 +10,8 @@ import random
 import re
 from typing import Any
 
+import httpx2
+from langchain_core.exceptions import ModelError
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableLambda
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -25,6 +27,28 @@ from docustruct.schemas.document import (
 )
 
 logger = logging.getLogger("docustruct.vision_extractor")
+
+# The Gemini client does not wrap the errors of its HTTP library.
+_TRANSPORT_ERRORS = (httpx2.TimeoutException, httpx2.NetworkError, httpx2.RemoteProtocolError)
+
+
+def _is_retryable(exc: Exception) -> bool:
+    """Whether the same request may succeed later: rate limits, timeouts, network and server errors."""
+    if isinstance(exc, ModelError):
+        return exc.is_retryable
+    return isinstance(exc, _TRANSPORT_ERRORS)
+
+
+def _requested_wait(exc: Exception) -> float | None:
+    """The seconds the provider asks to wait, in its Retry-After header or in the text of its error."""
+    headers = getattr(getattr(exc, "response", None), "headers", None) or {}
+    header = headers.get("retry-after", "")
+    # The header can also hold a date, which is ignored.
+    if re.fullmatch(r"\d+(\.\d+)?", header):
+        return float(header)
+    # Google writes its retryDelay in the text.
+    match = re.search(r"retry\s*(?:in\s*|delay'?:\s*'?)(\d+(?:\.\d+)?)\s*s", str(exc).lower())
+    return float(match.group(1)) if match else None
 
 
 # =====================================================================
@@ -155,6 +179,8 @@ class VisionExtractorService:
                 model=self.model_name,
                 google_api_key=settings.effective_gemini_key,
                 temperature=self.temperature,
+                # Only `aextract_page` retries. For this client, 1 means a single attempt.
+                max_retries=1,
             )
 
         # --- Proveedor 2: OpenAI (GPT-5.6-terra / GPT-4o) ---
@@ -167,7 +193,8 @@ class VisionExtractorService:
         kwargs: dict[str, Any] = {
             "model": self.model_name,
             "api_key": settings.effective_openai_key,
-            "max_retries": 2,
+            # Only `aextract_page` retries.
+            "max_retries": 0,
             "timeout": settings.DOCUMENT_TIMEOUT_SECONDS,
         }
 
@@ -310,83 +337,41 @@ class VisionExtractorService:
             except OpenAIConfigurationError:
                 raise
             except Exception as exc:
-                err_str = str(exc).lower()
-                is_transient = any(
-                    term in err_str
-                    for term in (
-                        "503",
-                        "unavailable",
-                        "demand",
-                        "429",
-                        "rate",
-                        "overload",
-                        "timeout",
-                        "resource_exhausted",
-                    )
-                )
-
-                if is_transient and attempt < max_attempts:
+                # The text of the error can quote the document, so only its type is logged.
+                error_type = type(exc).__name__
+                if _is_retryable(exc) and attempt < max_attempts:
                     telemetry_registry.record_model_retry()
 
-                    # Verificar si el proveedor solicitó un tiempo de espera explícito (e.g. retryDelay de Google/OpenAI)
-                    retry_match = re.search(r"retry\s*(?:in\s*|delay'?:\s*'?)([\d\.]+)\s*s", err_str)
-                    if retry_match:
-                        retry_delay = float(retry_match.group(1)) + 1.0
-                        backoff = min(retry_delay, 60.0)
+                    requested_wait = _requested_wait(exc)
+                    if requested_wait is not None:
+                        backoff = min(requested_wait + 1.0, 60.0)
                     else:
                         base_backoff = (2**attempt) * 1.5
                         jitter = random.uniform(0.8, 1.2)  # noqa: S311 - retry jitter, not cryptography
                         backoff = round(base_backoff * jitter, 2)
 
                     logger.warning(
-                        "Respuesta transitoria del proveedor de IA en página %d (%s). Reintento %d/%d tras %.2fs...",
+                        "Transient model error on page %d (attempt %d/%d): %s. Retrying in %.2fs",
                         page_number,
-                        exc,
                         attempt,
                         max_attempts,
+                        error_type,
                         backoff,
                     )
                     await asyncio.sleep(backoff)
                     continue
 
-                logger.exception("Error crítico durante la extracción de la página %d: %s", page_number, exc)
+                logger.error(
+                    "Model extraction failed on page %d (attempt %d/%d): %s",
+                    page_number,
+                    attempt,
+                    max_attempts,
+                    error_type,
+                )
+                # `from None` keeps the text of the provider out of any traceback.
                 raise ExtractionModelError(
-                    f"Fallo durante la invocación del modelo multimodal en la página {page_number}: {exc}"
-                ) from exc
+                    f"No se pudo extraer la página {page_number} con el modelo multimodal."
+                ) from None
 
         # Every attempt returns, raises or retries, so the loop only ends here if it never ran.
         raise AssertionError("max_attempts must be at least 1")
-
-    def extract_page(
-        self,
-        image_base64_uri: str,
-        page_number: int,
-        total_pages: int,
-        context: PreviousPageContext | None = None,
-    ) -> PageExtraction:
-        """Versión sincrónica para tareas de procesamiento secuencial."""
-        try:
-            logger.info("Iniciando inferencia multimodal sincrónica para página %d/%d", page_number, total_pages)
-            chain = self.build_lcel_chain()
-
-            result: PageExtraction = chain.invoke(
-                {
-                    "image_base64_uri": image_base64_uri,
-                    "page_number": page_number,
-                    "total_pages": total_pages,
-                    "context": context,
-                }
-            )
-
-            if result.page_number != page_number:
-                result.page_number = page_number
-
-            return result
-
-        except OpenAIConfigurationError:
-            raise
-        except Exception as exc:
-            logger.exception("Error sincrónico en página %d: %s", page_number, exc)
-            raise ExtractionModelError(
-                f"Fallo durante la invocación sincrónica del modelo en la página {page_number}: {exc}"
-            ) from exc

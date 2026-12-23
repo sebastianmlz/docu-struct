@@ -82,9 +82,8 @@ async def process_document(
 
     # 2. Sanitización Forense del Nombre de Archivo
     filename = sanitize_filename(file.filename)
-    logger.info(
-        "Solicitud autorizada para procesar archivo '%s' desde IP '%s' (ID: %s)", filename, client_ip, document_id
-    )
+    # Logs name the document by its ID: a file name can hold personal data.
+    logger.info("Processing request from IP '%s' (ID: %s)", client_ip, document_id)
 
     # 3. Validación de Extensión
     if not filename.lower().endswith(".pdf"):
@@ -122,7 +121,7 @@ async def process_document(
     try:
         validate_pdf_magic_bytes(pdf_bytes)
     except InvalidPDFMagicBytesError as exc:
-        logger.warning("Firma binaria inválida en archivo '%s' (IP: %s): %s", filename, client_ip, exc)
+        logger.warning("Invalid PDF signature (ID: %s, IP: %s): %s", document_id, client_ip, exc)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
@@ -146,7 +145,7 @@ async def process_document(
             f"Documento '{filename}' recuperado desde la caché idempotente (sin consumo de cuota LLM)."
         )
         telemetry_registry.record_document_processed(result_copy.metrics.total_pages_processed)
-        logger.info("Respuesta servida desde caché idempotente para '%s' en %.4fs", filename, elapsed_time)
+        logger.info("Served from the cache (ID: %s) in %.4fs", document_id, elapsed_time)
         return result_copy
 
     telemetry_registry.record_cache_miss()
@@ -205,13 +204,13 @@ async def process_document(
             headers={"Retry-After": "5"},
         ) from exc
     except TimeoutError as exc:
-        logger.error("Tiempo límite excedido al procesar '%s' (%ds)", filename, settings.DOCUMENT_TIMEOUT_SECONDS)
+        logger.error("Time limit exceeded (ID: %s, %ds)", document_id, settings.DOCUMENT_TIMEOUT_SECONDS)
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail=f"El procesamiento del documento superó el límite de seguridad de {settings.DOCUMENT_TIMEOUT_SECONDS}s.",
         ) from exc
     except (CorruptPDFError, EmptyPDFError, ExceededPageLimitError, PageDimensionExceededError) as exc:
-        logger.warning("Validación de PDF fallida para '%s': %s", filename, exc)
+        logger.warning("PDF validation failed (ID: %s): %s", document_id, exc)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
@@ -223,7 +222,7 @@ async def process_document(
             detail=str(exc),
         ) from exc
     except ExtractionModelError as exc:
-        logger.error("Fallo durante la inferencia multimodal: %s", exc)
+        logger.error("Model extraction failed (ID: %s)", document_id)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=str(exc),
@@ -236,12 +235,7 @@ async def process_document(
         llm_model_used=settings.OPENAI_MODEL,
     )
 
-    logger.info(
-        "Documento '%s' procesado exitosamente en %.2f segundos (%d páginas)",
-        filename,
-        elapsed_time,
-        total_pages,
-    )
+    logger.info("Document processed (ID: %s) in %.2f seconds (%d pages)", document_id, elapsed_time, total_pages)
 
     final_response = DocumentProcessResponse(
         status=ProcessingStatus.SUCCESS,

@@ -3,6 +3,7 @@
 import json
 import logging
 
+import pytest
 from fastapi.testclient import TestClient
 
 from docustruct.core.logging import (
@@ -142,3 +143,15 @@ def test_setup_logging_json_mode_and_console_mode():
         root = logging.getLogger()
         assert len(root.handlers) == 1
         assert not isinstance(root.handlers[0].formatter, StructuredJSONFormatter)
+
+
+@pytest.mark.parametrize(("debug", "level"), [(True, logging.DEBUG), (False, logging.INFO)])
+def test_setup_logging_keeps_library_logs_at_warning(monkeypatch, restore_logging, debug, level):
+    monkeypatch.setattr("docustruct.core.config.settings.DEBUG", debug)
+
+    setup_logging()
+
+    assert logging.getLogger("docustruct.api.documents").getEffectiveLevel() == level
+    # At DEBUG these print requests and responses, which hold document content.
+    for name in ("openai._base_client", "httpcore2", "google_genai._api_client", "langchain_google_genai"):
+        assert logging.getLogger(name).getEffectiveLevel() == logging.WARNING

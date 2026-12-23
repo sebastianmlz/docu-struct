@@ -1,12 +1,14 @@
 """Unit tests for resilience, jitter retries, idempotent caching in /process, and graceful shutdown."""
 
 import asyncio
+import logging
 import threading
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
+from langchain_core.exceptions import ModelRateLimitError
 
 from docustruct.core.cache import document_cache
 from docustruct.core.security import ConcurrencyGuard, ServerCapacityExceededError
@@ -48,8 +50,13 @@ async def test_concurrency_guard_drain_and_shutdown():
     assert guard.is_shutting_down is True
 
 
-def test_idempotent_cache_hit_on_process_endpoint():
+def api_log_messages(caplog):
+    return [record.getMessage() for record in caplog.records if record.name == "docustruct.api.documents"]
+
+
+def test_idempotent_cache_hit_on_process_endpoint(caplog):
     """Valida que una petición idéntica se sirva desde la caché con cabecera X-Cache-Status: HIT."""
+    caplog.set_level(logging.INFO, logger="docustruct")
     document_cache.clear()
     dummy_pdf_content = b"%PDF-1.4 \n%idempotent-test-content-stream\n%%EOF"
 
@@ -86,6 +93,10 @@ def test_idempotent_cache_hit_on_process_endpoint():
         # La cuenta de llamadas al LLM debe permanecer en 1 (cero consumo adicional)
         assert mock_extract.call_count == 1
         assert "recuperado desde la caché idempotente" in resp2.json()["message"]
+        # The file name can hold personal data.
+        messages = api_log_messages(caplog)
+        assert any("Served from the cache" in message for message in messages)
+        assert not [message for message in messages if "reporte_idempotente" in message]
 
 
 @pytest.mark.asyncio
@@ -100,7 +111,7 @@ async def test_vision_extractor_full_jitter_retry_on_429():
     # Falla el 1er intento con RateLimitError (429) y tiene éxito en el 2do intento
     mock_chain.ainvoke = AsyncMock(
         side_effect=[
-            Exception("429 Resource Exhausted / Rate limit exceeded"),
+            ModelRateLimitError("Rate limit exceeded"),
             mock_extraction,
         ]
     )
@@ -160,7 +171,7 @@ async def test_health_answers_while_a_pdf_is_converted():
     assert response.status_code == 200
 
 
-def test_document_over_the_time_limit_returns_504():
+def test_document_over_the_time_limit_returns_504(caplog):
     async def slow_model(*args, **kwargs):
         await asyncio.sleep(5)
 
@@ -173,3 +184,6 @@ def test_document_over_the_time_limit_returns_504():
 
     assert response.status_code == 504
     assert "límite de seguridad" in response.json()["detail"]
+    messages = api_log_messages(caplog)
+    assert any("Time limit exceeded" in message for message in messages)
+    assert not [message for message in messages if "synthetic.pdf" in message]

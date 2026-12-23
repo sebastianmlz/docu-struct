@@ -188,8 +188,8 @@ def test_build_multimodal_message_with_inherited_context():
 # =====================================================================
 
 
-def test_extract_page_sync_success_with_mock():
-    """Valida la ejecución sincrónica de la cadena LCEL con un LLM mockeado."""
+async def test_aextract_page_returns_the_model_blocks():
+    """The blocks and payloads that the model returns reach the caller."""
     expected_page = PageExtraction(
         page_number=1,
         blocks=[
@@ -214,7 +214,7 @@ def test_extract_page_sync_success_with_mock():
     mock_llm.with_structured_output.return_value = RunnableLambda(lambda _: expected_page)
 
     service = VisionExtractorService(llm_instance=mock_llm)
-    result = service.extract_page(
+    result = await service.aextract_page(
         image_base64_uri="data:image/jpeg;base64,dGVzdA==",
         page_number=1,
         total_pages=1,
@@ -263,7 +263,7 @@ async def test_aextract_page_async_success_with_mock():
     assert text.content == "Texto extraído asíncronamente"
 
 
-def test_page_number_normalization_if_model_returns_mismatch():
+async def test_page_number_normalization_if_model_returns_mismatch():
     """Valida que si el LLM devuelve un número de página incorrecto, el servicio lo normalice."""
     mismatched_page = PageExtraction(
         page_number=99,  # Mismatched
@@ -274,7 +274,7 @@ def test_page_number_normalization_if_model_returns_mismatch():
     mock_llm.with_structured_output.return_value = RunnableLambda(lambda _: mismatched_page)
 
     service = VisionExtractorService(llm_instance=mock_llm)
-    result = service.extract_page(
+    result = await service.aextract_page(
         image_base64_uri="data:image/jpeg;base64,dGVzdA==",
         page_number=3,
         total_pages=5,
@@ -283,7 +283,7 @@ def test_page_number_normalization_if_model_returns_mismatch():
     assert result.page_number == 3  # Normalizado a la página real solicitada
 
 
-def test_extraction_model_error_wraps_upstream_failures():
+async def test_extraction_model_error_wraps_upstream_failures():
     """Valida que cualquier fallo de red o del LLM se envuelva en ExtractionModelError."""
 
     def failing_runner(_):
@@ -295,10 +295,10 @@ def test_extraction_model_error_wraps_upstream_failures():
     service = VisionExtractorService(llm_instance=mock_llm)
 
     with pytest.raises(ExtractionModelError) as exc_info:
-        service.extract_page(
+        await service.aextract_page(
             image_base64_uri="data:image/jpeg;base64,dGVzdA==",
             page_number=1,
             total_pages=1,
         )
 
-    assert "Fallo durante la invocación sincrónica del modelo" in str(exc_info.value)
+    assert str(exc_info.value) == "No se pudo extraer la página 1 con el modelo multimodal."

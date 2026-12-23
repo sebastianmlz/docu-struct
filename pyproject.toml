@@ -6,6 +6,7 @@ license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.168.4",
+    "httpx2>=2.18.1",
     "jinja2>=3.1.6",
     "langchain-core>=1.9.6",
     "langchain-google-genai>=4.6.1",
@@ -62,6 +63,8 @@ warn_unused_ignores = true
 [tool.pydantic-mypy]
 # Keep the field types in the model constructors. The plugin default is Any.
 init_typed = true
+# A misspelled argument is an error.
+init_forbid_extra = true
 
 [[tool.mypy.overrides]]
 # It ships no type information.

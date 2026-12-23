@@ -1,6 +1,10 @@
 """Pytest shared fixtures and test configuration."""
 
+import logging
+import warnings
+
 import pytest
+from langsmith.utils import get_env_var
 from pydantic import SecretStr
 
 from docustruct.core.config import Settings
@@ -31,3 +35,26 @@ def reset_in_memory_state():
     with rate_limiter._lock:
         rate_limiter._requests.clear()
     document_cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def no_tracing(monkeypatch):
+    """A developer's `.env` can turn LangSmith tracing on, which would send the test runs with a real key."""
+    for name in ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2"):
+        monkeypatch.setenv(name, "false")
+    # LangSmith caches the variables it reads.
+    get_env_var.cache_clear()  # type: ignore[attr-defined]
+    yield
+    get_env_var.cache_clear()  # type: ignore[attr-defined]
+
+
+@pytest.fixture
+def restore_logging():
+    """Undoes what `setup_logging` changes in the loggers and in the warning filters."""
+    loggers = [logging.getLogger(name) for name in (None, "docustruct", "uvicorn.access")]
+    saved = [(logger.level, logger.handlers[:]) for logger in loggers]
+    with warnings.catch_warnings():
+        yield
+    for logger, (level, handlers) in zip(loggers, saved, strict=True):
+        logger.setLevel(level)
+        logger.handlers = handlers

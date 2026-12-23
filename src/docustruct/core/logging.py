@@ -3,6 +3,7 @@
 import json
 import logging
 import sys
+import warnings
 from contextvars import ContextVar
 from datetime import UTC, datetime
 
@@ -91,17 +92,20 @@ def setup_logging() -> None:
         console_format = "[%(asctime)s] [%(levelname)s] [req:%(request_id)s] [%(name)s:%(lineno)d] - %(message)s"
         handler.setFormatter(logging.Formatter(console_format, datefmt="%Y-%m-%d %H:%M:%S"))
 
+    # This warning quotes the value that Pydantic could not serialize, which can be text of the document.
+    # The OpenAI client causes it with answers of an unexpected shape.
+    warnings.filterwarnings("ignore", message="Pydantic serializer warnings")
+
+    # Libraries stay at WARNING: at DEBUG they print requests and responses, which hold document content.
     root_logger = logging.getLogger()
-    root_logger.setLevel(log_level)
+    root_logger.setLevel(logging.WARNING)
     root_logger.handlers = [handler]
 
-    # Silenciar logs excesivamente verbosos de librerías externas
+    # Uvicorn gives its access log its own level and handler, so the root level does not reach it.
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    logging.getLogger("httpcore").setLevel(logging.WARNING)
-    logging.getLogger("pypdfium2").setLevel(logging.WARNING)
 
     logger = logging.getLogger("docustruct")
+    logger.setLevel(log_level)
     logger.info(
         "Sistema de logging inicializado. Formato JSON: %s, Nivel: %s",
         settings.JSON_LOGS_ENABLED,
