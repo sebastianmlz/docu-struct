@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.routing import iter_route_contexts
 from fastapi.staticfiles import StaticFiles
 
 from docustruct.api.router import api_router
@@ -68,11 +69,22 @@ app = FastAPI(
 
 
 # ------------------------------------------------------------------------------
-# Observabilidad: Trazabilidad por Request-ID y Telemetría
+# Observability: request ID and metrics
 # ------------------------------------------------------------------------------
+def _route_template(request: Request) -> str:
+    """Path template of the matched route. The raw path would let any client create metric labels."""
+    matched = request.scope.get("endpoint")
+    for context in iter_route_contexts(app.routes):
+        route = context.original_route
+        # A mount, such as the static files, has an app and no endpoint.
+        if context.path and matched is getattr(route, "endpoint", getattr(route, "app", None)):
+            return context.path
+    return "unmatched"
+
+
 @app.middleware("http")
 async def telemetry_and_request_id_middleware(request: Request, call_next):
-    """Correlaciona cada petición con un X-Request-ID unívoco y mide la latencia para métricas."""
+    """Gives each request an X-Request-ID and measures its latency for the metrics."""
     request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
     set_request_id(request_id)
     start_time = time.perf_counter()
@@ -81,11 +93,11 @@ async def telemetry_and_request_id_middleware(request: Request, call_next):
         response: Response = await call_next(request)
     finally:
         duration = time.perf_counter() - start_time
-        # Si la respuesta existe, registrar en telemetría; si falló antes de responder, registrar 500
+        # Record 500 if the request failed before there was a response.
         status_code = getattr(locals().get("response"), "status_code", 500)
         telemetry_registry.record_request(
             method=request.method,
-            endpoint=request.url.path,
+            endpoint=_route_template(request),
             status_code=status_code,
             duration_seconds=duration,
         )

@@ -42,9 +42,7 @@ class InMemoryMetricsRegistry:
     def record_request(self, method: str, endpoint: str, status_code: int, duration_seconds: float) -> None:
         """Registra una petición HTTP procesada con su latencia."""
         with self._lock:
-            # Normalizar endpoint para no fragmentar por IDs dinámicos
-            clean_endpoint = endpoint.split("?")[0]
-            self._http_requests[(method.upper(), clean_endpoint, status_code)] += 1
+            self._http_requests[(method.upper(), endpoint, status_code)] += 1
 
             self._duration_sum += duration_seconds
             self._duration_count += 1
@@ -118,7 +116,7 @@ class InMemoryMetricsRegistry:
             }
 
     def generate_prometheus_exposition(self) -> str:
-        """Exporta las métricas en formato texto plano estándar de Prometheus (v0.0.4)."""
+        """Exports the metrics in the Prometheus text format (v0.0.4)."""
         lines: list[str] = [
             "# HELP docustruct_uptime_seconds Seconds since microservice initialization.",
             "# TYPE docustruct_uptime_seconds gauge",
@@ -128,7 +126,7 @@ class InMemoryMetricsRegistry:
             uptime = round(time.time() - self._start_time, 2)
             lines.append(f"docustruct_uptime_seconds {uptime}")
 
-            # Medidor de Concurrencia
+            # Concurrency gauge
             lines.extend(
                 [
                     "# HELP docustruct_concurrency_active_jobs Currently running in-memory heavy extraction jobs.",
@@ -137,7 +135,7 @@ class InMemoryMetricsRegistry:
                 ]
             )
 
-            # Contadores de Dominio
+            # Domain counters
             lines.extend(
                 [
                     "# HELP docustruct_documents_processed_total Total successfully processed PDF documents.",
@@ -164,7 +162,7 @@ class InMemoryMetricsRegistry:
                 ]
             )
 
-            # Peticiones HTTP
+            # HTTP requests
             lines.extend(
                 [
                     "# HELP docustruct_http_requests_total Total HTTP requests handled.",
@@ -176,22 +174,22 @@ class InMemoryMetricsRegistry:
                     f'docustruct_http_requests_total{{method="{method}",endpoint="{endpoint}",status="{status_code}"}} {count}'
                 )
 
-            # Histograma de Duración HTTP
+            # HTTP duration histogram
             lines.extend(
                 [
                     "# HELP docustruct_http_request_duration_seconds HTTP request latency distribution.",
                     "# TYPE docustruct_http_request_duration_seconds histogram",
                 ]
             )
-            cumulative = 0
+            # record_request already counts each request in every bucket above its duration.
             for bucket in LATENCY_BUCKETS:
-                cumulative += self._duration_buckets[bucket]
-                lines.append(f'docustruct_http_request_duration_seconds_bucket{{le="{bucket}"}} {cumulative}')
+                count = self._duration_buckets[bucket]
+                lines.append(f'docustruct_http_request_duration_seconds_bucket{{le="{bucket}"}} {count}')
             lines.append(f'docustruct_http_request_duration_seconds_bucket{{le="+Inf"}} {self._duration_count}')
             lines.append(f"docustruct_http_request_duration_seconds_sum {round(self._duration_sum, 6)}")
             lines.append(f"docustruct_http_request_duration_seconds_count {self._duration_count}")
 
-        lines.append("")  # Salto de línea final exigido por especificación Prometheus
+        lines.append("")  # The Prometheus format requires a final newline.
         return "\n".join(lines)
 
 
