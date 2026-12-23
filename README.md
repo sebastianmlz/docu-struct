@@ -8,10 +8,15 @@ I built it for scanned documents that mix several things: for example, an offici
 
 1. **PDF to images.** Each page is converted to an image at 150 DPI with `pypdfium2`, in memory, without writing files to disk.
 2. **Extraction.** Each page is sent to a multimodal model (Gemini or OpenAI) through LangChain. The model returns the blocks on the page, and the response is validated with Pydantic models. Each page gets up to 4 attempts. Only rate limits, timeouts, network errors and server errors are retried.
-3. **Joining tables.** A Python step, without the LLM, joins the tables that were split across pages:
-   - If the lower part has the same headers, or has no headers but the same number of columns, its rows are added to the original table.
-   - If the table was too wide and the missing columns appear separately, they are added as new columns.
-   - If the continuation repeats the header as its first row, that row is dropped.
+3. **Joining tables.** A Python step, without the LLM, joins the tables that were split across pages or blocks:
+   - Rows with the same headers, in any order, are placed under their column names. Headers are compared by whole words, ignoring case and accents. Currency symbols, `%` and `#` count as words.
+   - Rows without headers are added by position, only if the number of columns matches, the model saw that the table goes on and the part before them kept the same columns in the same order.
+   - A table that the model did not mark is joined only if it has the same headers, continues right at the top of the next page and nothing suggests another table or document.
+   - If the table was too wide and the missing columns appear separately, they are added as new columns, only if both halves have the same number of rows. A column of both halves is kept once if its values are the same, and twice if not. Columns with a blank or numbered header are always added.
+   - A first row that repeats the headers is dropped.
+   - Cells beyond the headers are kept in new columns (`Col_N`) and reported.
+
+   When the match is not certain, the tables stay separate.
 
 Text that is crossed out or covered is marked as `[DATO_CENSURADO]` ("redacted data"), without shifting the other cells in the row.
 
@@ -68,6 +73,7 @@ curl -F "file=@document.pdf" http://localhost:8000/api/v1/documents/process
 Inside `data`, the response has:
 
 - `unified_tables`: the tables, already joined.
+- `table_warnings`: tables to review. Each one has a `code` (`extra_cells`, `uneven_halves` or `different_repeated_column`), a `table_id` and the affected `rows`, counted from 0. `rows` is empty when the warning is about the whole table.
 - `extracted_credentials`: the identity documents found, without duplicates.
 - `extracted_signatures`: the signatures and stamps.
 - `global_metadata`: title, date, folio number and issuing entity of the document.

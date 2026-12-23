@@ -19,6 +19,8 @@ from docustruct.schemas.document import (
     TablePayload,
     TableSplitMetadata,
     TableSplitType,
+    TableWarning,
+    TableWarningCode,
     TextParagraphPayload,
 )
 
@@ -39,5 +41,7 @@ __all__ = [
     "TablePayload",
     "TableSplitMetadata",
     "TableSplitType",
+    "TableWarning",
+    "TableWarningCode",
     "TextParagraphPayload",
 ]

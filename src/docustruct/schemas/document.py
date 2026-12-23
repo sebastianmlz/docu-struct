@@ -27,12 +27,12 @@ class TableSplitType(StrEnum):
     """Indica si una tabla es independiente o continúa otra estructura."""
 
     NONE = "none"
-    VERTICAL_CONTINUATION = "vertical_continuation"  # Filas que continúan de la página o bloque anterior
-    HORIZONTAL_CONTINUATION = "horizontal_continuation"  # Columnas adicionales divididas en un bloque inferior
+    VERTICAL_CONTINUATION = "vertical_continuation"  # Rows that continue from the previous page or block
+    HORIZONTAL_CONTINUATION = "horizontal_continuation"  # Extra columns split into a lower block
 
 
 # =====================================================================
-# Payloads específicos por tipo de bloque
+# Payloads for each block type
 # =====================================================================
 
 
@@ -113,7 +113,7 @@ class TablePayload(BaseModel):
     @field_validator("rows")
     @classmethod
     def normalize_censored_cells(cls, rows: list[list[str | None]]) -> list[list[str | None]]:
-        """Garantiza que variaciones comunes de texto censurado adopten el centinela estándar."""
+        """Replace common ways of writing censored text with the standard marker."""
         normalized: list[list[str | None]] = []
         censor_keywords = {"[censurado]", "[tachado]", "censored", "tachado", "bloqueado", "[redacted]"}
 
@@ -163,7 +163,7 @@ class FooterNotePayload(BaseModel):
 
 
 # =====================================================================
-# Bloque Polimórfico y Extracción de Página
+# Polymorphic block and page extraction
 # =====================================================================
 
 
@@ -188,7 +188,7 @@ class DocumentBlock(BaseModel):
         description="Nivel estimado de confianza en la extracción visual del bloque (0.0 a 1.0).",
     )
 
-    # Sub-payloads: el correspondiente al block_type debe estar poblado
+    # Sub-payloads: the one matching block_type must be filled in
     header_data: HeaderMetadataPayload | None = None
     credential_data: IdentityCredentialPayload | None = None
     table_data: TablePayload | None = None
@@ -216,37 +216,61 @@ class PageExtraction(BaseModel):
 
 
 # =====================================================================
-# Resultado Consolidado del Documento Completo
+# Joined result of the whole document
 # =====================================================================
 
 
-class DocumentExtractionResult(BaseModel):
-    """Resultado final estructurado y unificado del documento completo (1 a 10 páginas)."""
+class TableWarningCode(StrEnum):
+    """Why a table of the result needs a review."""
 
-    document_id: str = Field(description="Identificador único asignado al proceso o hash del archivo.")
-    filename: str = Field(description="Nombre original del archivo PDF procesado.")
-    total_pages: int = Field(ge=1, description="Cantidad total de páginas procesadas.")
+    EXTRA_CELLS = "extra_cells"
+    # A half of a wide table has another number of rows, so it stays as a separate table.
+    UNEVEN_HALVES = "uneven_halves"
+    # A column of both halves of a wide table has other values, so it appears twice.
+    DIFFERENT_REPEATED_COLUMN = "different_repeated_column"
+
+
+class TableWarning(BaseModel):
+    """A problem found while joining the tables."""
+
+    code: TableWarningCode
+    table_id: str = Field(description="table_id of the table in unified_tables.")
+    rows: list[int] = Field(
+        description="Positions of the affected rows in that table, from 0. Empty when it is about the whole table."
+    )
+
+
+class DocumentExtractionResult(BaseModel):
+    """Final result for the whole document (1 to 10 pages)."""
+
+    document_id: str = Field(description="Unique identifier of the process or hash of the file.")
+    filename: str = Field(description="Original name of the processed PDF file.")
+    total_pages: int = Field(ge=1, description="Number of processed pages.")
     global_metadata: HeaderMetadataPayload = Field(
         default_factory=HeaderMetadataPayload,
-        description="Metadatos globales consolidados del documento.",
+        description="Metadata of the whole document.",
     )
     pages: list[PageExtraction] = Field(
         default_factory=list,
-        description="Extracciones individuales organizadas por página.",
+        description="Extraction of each page.",
     )
     unified_tables: list[TablePayload] = Field(
         default_factory=list,
-        description="Tablas completas resultantes tras la reconciliación y unión de tablas continuadas.",
+        description="Complete tables, after joining the split ones.",
+    )
+    table_warnings: list[TableWarning] = Field(
+        default_factory=list,
+        description="Problems found while joining the tables.",
     )
     extracted_credentials: list[IdentityCredentialPayload] = Field(
         default_factory=list,
-        description="Colección consolidada de todas las credenciales/cédulas encontradas en el documento.",
+        description="All the identity credentials found in the document.",
     )
     extracted_signatures: list[StampSignaturePayload] = Field(
         default_factory=list,
-        description="Colección consolidada de todas las firmas y sellos institucionales.",
+        description="All the signatures and stamps.",
     )
     has_censored_content: bool = Field(
         default=False,
-        description="Indica si al menos un bloque o tabla en todo el documento presentó datos tachados.",
+        description="True if any block or table has crossed out data.",
     )
