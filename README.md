@@ -84,6 +84,8 @@ The service accepts files from anyone, so:
 - There is a limit on requests per IP, on documents processed at once and on the time per document (600 seconds by default).
 - The Docker image runs as a non-root user.
 
+The limit per IP uses the address of the connection and ignores headers such as `X-Forwarded-For`, which any client can write. Behind a reverse proxy, that address is the proxy's, so all clients share one limit. In that case, set `CLIENT_IP_HEADER` to the header that your proxy sets, for example `X-Forwarded-For`, `X-Real-IP` or `CF-Connecting-IP`. If the header holds a list, the service uses the last value, which the nearest proxy added. If the header is missing or empty, it uses the address of the connection. Set it only when every request comes through that proxy. Uvicorn runs with `--no-proxy-headers`, so this setting is the only one that decides.
+
 ## Tests and CI
 
 The tests are written with pytest.

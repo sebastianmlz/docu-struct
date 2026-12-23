@@ -103,6 +103,10 @@ class Settings(BaseSettings):
         le=120,
         description="Límite de solicitudes de procesamiento por minuto por IP.",
     )
+    CLIENT_IP_HEADER: str | None = Field(
+        default=None,
+        description="Header that the reverse proxy sets with the client IP. Unset: the address of the connection.",
+    )
     PAGE_EXTRACTION_CONCURRENCY: int = Field(
         default=3,
         ge=1,

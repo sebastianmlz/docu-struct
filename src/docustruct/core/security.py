@@ -85,11 +85,13 @@ def sanitize_filename(raw_filename: str | None) -> str:
 
 
 def get_client_ip(request: Request) -> str:
-    """Obtiene la IP del cliente con soporte para cabeceras X-Forwarded-For (útil tras Nginx/Cloudflare en VPS)."""
-    forwarded_for = request.headers.get("X-Forwarded-For")
-    if forwarded_for:
-        # Tomar la primera IP de la cadena (la del cliente original)
-        return forwarded_for.split(",")[0].strip()
+    """Client IP for the rate limit: the connection address, unless CLIENT_IP_HEADER names a header."""
+    if settings.CLIENT_IP_HEADER:
+        # The nearest proxy adds the last value. The client can write all the others.
+        values = ",".join(request.headers.getlist(settings.CLIENT_IP_HEADER))
+        client_ip = values.rsplit(",", 1)[-1].strip()
+        if client_ip:
+            return client_ip
     if request.client and request.client.host:
         return request.client.host
     return "127.0.0.1"
