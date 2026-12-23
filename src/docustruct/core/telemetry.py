@@ -54,10 +54,13 @@ class InMemoryMetricsRegistry:
         with self._lock:
             self._active_concurrency_jobs = max(0, active_count)
 
-    def record_document_processed(self, pages_count: int) -> None:
+    def record_document_processed(self) -> None:
         with self._lock:
             self._documents_processed += 1
-            self._pages_rasterized += pages_count
+
+    def record_page_rasterized(self) -> None:
+        with self._lock:
+            self._pages_rasterized += 1
 
     def record_cache_hit(self) -> None:
         with self._lock:

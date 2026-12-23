@@ -7,6 +7,7 @@ import pypdfium2 as pdfium
 from pydantic import BaseModel, Field
 
 from docustruct.core.config import settings
+from docustruct.core.telemetry import telemetry_registry
 from docustruct.utils.image_utils import pil_to_base64_data_uri
 
 logger = logging.getLogger("docustruct.pdf_converter")
@@ -105,6 +106,7 @@ class PDFConverterService:
 
                     # Render at the scale of the DPI.
                     rendered_image = page.render(scale=self.render_scale).to_pil()
+                    telemetry_registry.record_page_rasterized()
                     base64_uri = pil_to_base64_data_uri(rendered_image)
 
                     rendered_pages.append(
