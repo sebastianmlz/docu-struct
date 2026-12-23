@@ -23,7 +23,7 @@ def test_server_startup(args: list[str], host: str, port: int, reload: bool, mon
         runpy.run_module("docustruct.server", run_name="__main__")
 
     run.assert_called_once_with(
-        "docustruct.main:app",
+        "docustruct.server:cli_app",
         host=host,
         port=port,
         reload=reload,

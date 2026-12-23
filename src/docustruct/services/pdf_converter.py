@@ -14,6 +14,14 @@ logger = logging.getLogger("docustruct.pdf_converter")
 
 # PDFium is not thread-safe, not even with different documents: only one thread may use it at a time.
 _PDFIUM_LOCK = threading.Lock()
+_conversion_count_lock = threading.Lock()
+_conversion_count = 0
+
+
+def has_pending_conversions() -> bool:
+    """Count workers waiting to enter PDFium as well as the one rendering."""
+    with _conversion_count_lock:
+        return _conversion_count > 0
 
 
 class PDFProcessingError(Exception):
@@ -64,8 +72,15 @@ class PDFConverterService:
 
     def convert(self, pdf_bytes: bytes) -> RenderedDocument:
         """Renders the pages of a PDF to images in memory. It blocks, so async code must call it in a thread."""
-        with _PDFIUM_LOCK:
-            return self._convert(pdf_bytes)
+        global _conversion_count
+        with _conversion_count_lock:
+            _conversion_count += 1
+        try:
+            with _PDFIUM_LOCK:
+                return self._convert(pdf_bytes)
+        finally:
+            with _conversion_count_lock:
+                _conversion_count -= 1
 
     def _convert(self, pdf_bytes: bytes) -> RenderedDocument:
         """Checks the integrity and length of the document first, then renders it. Needs _PDFIUM_LOCK."""
