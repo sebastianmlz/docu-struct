@@ -30,7 +30,7 @@ class DocumentPostprocessor:
         pages: list[PageExtraction],
     ) -> DocumentExtractionResult:
         """Merges the extraction of each page into one result."""
-        logger.info("Starting postprocessing of '%s' (%d pages)", filename, len(pages))
+        logger.info("Starting postprocessing (ID: %s, %d pages)", document_id, len(pages))
 
         # 1. Split tables
         unified_tables, table_warnings = join_tables(pages)

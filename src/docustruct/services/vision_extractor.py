@@ -303,9 +303,7 @@ class VisionExtractorService:
 
                 if result.page_number != page_number:
                     logger.warning(
-                        "The model answered page_number=%d for page %d. Using the requested number.",
-                        result.page_number,
-                        page_number,
+                        "The model answered another page number for page %d. Using the requested one.", page_number
                     )
                     result.page_number = page_number
 

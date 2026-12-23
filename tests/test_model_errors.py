@@ -274,7 +274,5 @@ def test_logs_never_include_document_content(
     output = capsys.readouterr()
     logs = output.out + output.err
     assert "[docustruct." in logs
-    # The postprocessor still logs the file name. It changes in another branch.
-    leaks = [line for line in logs.splitlines() if MARK in line and "[docustruct.postprocessor:" not in line]
-    assert leaks == []
+    assert [line for line in logs.splitlines() if MARK in line] == []
     assert not [warning for warning in recwarn if MARK in str(warning.message)]

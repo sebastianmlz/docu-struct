@@ -240,7 +240,7 @@ async def test_aextract_page_async_success_with_mock():
     assert text.content == "Texto extraído asíncronamente"
 
 
-async def test_page_number_normalization_if_model_returns_mismatch():
+async def test_page_number_normalization_if_model_returns_mismatch(caplog):
     mismatched_page = PageExtraction(
         page_number=99,  # Mismatched
         blocks=[],
@@ -257,6 +257,8 @@ async def test_page_number_normalization_if_model_returns_mismatch():
     )
 
     assert result.page_number == 3
+    # The number the model answered can be a value read from the document.
+    assert not [record for record in caplog.records if "99" in record.getMessage()]
 
 
 async def test_extraction_model_error_wraps_upstream_failures():
