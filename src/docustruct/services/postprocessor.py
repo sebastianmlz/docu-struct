@@ -72,19 +72,21 @@ class DocumentPostprocessor:
 
     @staticmethod
     def _extract_credentials(pages: list[PageExtraction]) -> list[IdentityCredentialPayload]:
-        """Collects the credentials of the document, without duplicates."""
+        """Collects the credentials of the document, without duplicates.
+
+        A card whose number and name are both missing, blank or covered is always kept.
+        """
         credentials: list[IdentityCredentialPayload] = []
-        seen_keys: set[str] = set()
+        seen_keys: set[tuple[str, str]] = set()
 
         for page in pages:
             for block in page.blocks:
                 if block.block_type == BlockType.IDENTITY_CREDENTIAL and block.credential_data is not None:
                     cred = block.credential_data
-                    dedup_key = f"{cred.id_number or ''}-{cred.full_name or ''}".strip().lower()
-                    if dedup_key and dedup_key not in seen_keys:
-                        seen_keys.add(dedup_key)
-                        credentials.append(cred)
-                    elif not dedup_key:
+                    key = ((cred.id_number or "").strip().lower(), (cred.full_name or "").strip().lower())
+                    comparable = any(value and CENSORED_SENTINEL.lower() not in value for value in key)
+                    if not comparable or key not in seen_keys:
+                        seen_keys.add(key)
                         credentials.append(cred)
 
         return credentials

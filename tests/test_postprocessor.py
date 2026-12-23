@@ -1,5 +1,7 @@
 """Unit tests for DocumentPostprocessor tabular reconciliation and entity consolidation."""
 
+import pytest
+
 from docustruct.schemas.document import (
     CENSORED_SENTINEL,
     BlockType,
@@ -16,10 +18,10 @@ from docustruct.services.postprocessor import DocumentPostprocessor
 
 
 def test_vertical_table_stitching_multi_page():
-    """Valida la unión de una tabla dividida verticalmente entre la página 1 y la página 2."""
+    """Joins a table split vertically between page 1 and page 2."""
     postprocessor = DocumentPostprocessor()
 
-    # Página 1: Filas 1 y 2, se marca que continuará
+    # Page 1: rows 1 and 2, marked as continuing
     table_p1 = TablePayload(
         caption="Nómina General de Empleados",
         headers=["ID", "Nombre", "Departamento", "Sueldo"],
@@ -44,7 +46,7 @@ def test_vertical_table_stitching_multi_page():
         ],
     )
 
-    # Página 2: Filas 3 y 4, continúa formalmente de table_emp_1
+    # Page 2: rows 3 and 4, declared continuation of table_emp_1
     table_p2 = TablePayload(
         caption="Nómina (Continuación Página 2)",
         headers=["ID", "Nombre", "Departamento", "Sueldo"],
@@ -85,10 +87,10 @@ def test_vertical_table_stitching_multi_page():
 
 
 def test_horizontal_table_stitching_columns():
-    """Valida la unión de una tabla dividida horizontalmente (columnas partidas en bloque inferior)."""
+    """Joins a table split horizontally (the remaining columns are in the block below)."""
     postprocessor = DocumentPostprocessor()
 
-    # Bloque 1: Columnas iniciales
+    # Block 1: first columns
     table_left = TablePayload(
         caption="Matriz de Evaluación",
         headers=["RUT", "Nombre"],
@@ -99,7 +101,7 @@ def test_horizontal_table_stitching_columns():
         split_metadata=TableSplitMetadata(table_id="table_eval_1"),
     )
 
-    # Bloque 2: Columnas extendidas que continúan a table_eval_1
+    # Block 2: extra columns that continue table_eval_1
     table_right = TablePayload(
         caption="Matriz de Evaluación (Columnas de Puntaje)",
         headers=["Puntaje Técnico", "Resultado Final"],
@@ -134,7 +136,7 @@ def test_horizontal_table_stitching_columns():
 
 
 def test_heuristic_vertical_continuation_without_explicit_id():
-    """Valida que la heurística de resiliencia fusione tablas si la anterior quedó abierta con mismas columnas."""
+    """The fallback heuristic joins a table to an open previous one with the same columns."""
     postprocessor = DocumentPostprocessor()
 
     table_p1 = TablePayload(
@@ -147,7 +149,7 @@ def test_heuristic_vertical_continuation_without_explicit_id():
         ),
     )
 
-    # El LLM marcó is_continuation=True pero olvidó o equivocó continuation_of_id
+    # The model set is_continuation=True but left out or got wrong continuation_of_id
     table_p2 = TablePayload(
         caption="Gastos Cont.",
         headers=["Item", "Monto"],
@@ -174,7 +176,7 @@ def test_heuristic_vertical_continuation_without_explicit_id():
 
 
 def test_censorship_detection_and_column_padding_defense():
-    """Valida detección de censura y defensa ante filas incompletas en tablas continuadas."""
+    """Detects censored content and handles short rows in continued tables."""
     postprocessor = DocumentPostprocessor()
 
     table_p1 = TablePayload(
@@ -186,12 +188,12 @@ def test_censorship_detection_and_column_padding_defense():
         split_metadata=TableSplitMetadata(table_id="t_conf", has_subsequent_continuation=True),
     )
 
-    # Fila con celda censurada y menos columnas de las esperadas
+    # Row with a censored cell and fewer columns than expected
     table_p2 = TablePayload(
         caption="Contrato Confidencial Cont.",
         headers=["Cláusula", "Monto", "Beneficiario"],
         rows=[
-            ["1.2", CENSORED_SENTINEL],  # Falta la 3ra columna (debe rellenarse con None)
+            ["1.2", CENSORED_SENTINEL],  # The 3rd column is missing (it must be filled with None)
         ],
         split_metadata=TableSplitMetadata(
             table_id="t_conf_part2",
@@ -211,14 +213,14 @@ def test_censorship_detection_and_column_padding_defense():
 
     assert result.has_censored_content is True
     assert len(result.unified_tables) == 1
-    # Comprobar que la segunda fila fue acolchonada (padded) defensivamente sin arrojar IndexError
+    # The second row was padded without raising IndexError
     assert len(result.unified_tables[0].rows[1]) == 3
     assert result.unified_tables[0].rows[1][1] == CENSORED_SENTINEL
     assert result.unified_tables[0].rows[1][2] is None
 
 
 def test_credential_and_signature_aggregation_and_deduplication():
-    """Valida la consolidación y deduplicación de credenciales y firmas multi-página."""
+    """Collects credentials and signatures across pages and removes duplicate credentials."""
     postprocessor = DocumentPostprocessor()
 
     cred_1 = IdentityCredentialPayload(full_name="Pedro Soto", id_number="15.111.222-3")
@@ -254,17 +256,17 @@ def test_credential_and_signature_aggregation_and_deduplication():
 
     assert result.global_metadata.document_title == "Certificado de Acreditación"
     assert result.global_metadata.folio_or_id == "CERT-8877"
-    # Deduplicación de credenciales: Pedro Soto aparecía en p1 y p2 con mismo ID
+    # Duplicate credentials: Pedro Soto is on p1 and p2 with the same ID
     assert len(result.extracted_credentials) == 2
     ids = [c.id_number for c in result.extracted_credentials]
     assert "15.111.222-3" in ids
     assert "19.333.444-5" in ids
-    # Firmas acumuladas
+    # All signatures are kept
     assert len(result.extracted_signatures) == 2
 
 
 def test_different_headers_rejected_as_independent_tables():
-    """Valida el caso crítico de PRUEBA.pdf: tablas con encabezados incompatibles no deben fusionarse verticalmente."""
+    """The PRUEBA.pdf case: tables with incompatible headers must not be joined vertically."""
     postprocessor = DocumentPostprocessor()
 
     table_p1 = TablePayload(
@@ -281,7 +283,7 @@ def test_different_headers_rejected_as_independent_tables():
         ),
     )
 
-    # El LLM erróneamente marcó is_continuation=True hacia table_1
+    # The model wrongly set is_continuation=True towards table_1
     table_p2 = TablePayload(
         headers=["PRECIO", "STOCK"],
         rows=[
@@ -290,7 +292,7 @@ def test_different_headers_rejected_as_independent_tables():
             ["23", "124"],
         ],
         split_metadata=TableSplitMetadata(
-            table_id="table_1",  # Mismo ID por alucinación del LLM
+            table_id="table_1",  # Same ID, made up by the model
             is_continuation=True,
             continuation_of_id="table_1",
             split_type=TableSplitType.VERTICAL_CONTINUATION,
@@ -307,16 +309,16 @@ def test_different_headers_rejected_as_independent_tables():
 
     result = postprocessor.process("doc-prueba", "PRUEBA.pdf", [p1, p2])
 
-    # Deben resultar 2 tablas separadas e independientes
+    # The result is 2 separate tables
     assert len(result.unified_tables) == 2
 
-    # Tabla 1: Productos
+    # Table 1: products
     t1 = result.unified_tables[0]
     assert t1.headers == ["ID", "PRODUCTO", "NOMBRE"]
     assert len(t1.rows) == 3
     assert t1.rows[0] == ["1234", "AAA", "A"]
 
-    # Tabla 2: Precios y Stock (con ID único generado defensivamente)
+    # Table 2: prices and stock (with a new unique ID)
     t2 = result.unified_tables[1]
     assert t2.headers == ["PRECIO", "STOCK"]
     assert len(t2.rows) == 3
@@ -326,7 +328,7 @@ def test_different_headers_rejected_as_independent_tables():
 
 
 def test_vertical_continuation_without_repeated_headers():
-    """Valida la continuación de una tabla cortada donde la página 2 no repite encabezados y arranca con datos."""
+    """Continues a split table when page 2 starts with data and does not repeat the headers."""
     postprocessor = DocumentPostprocessor()
 
     table_p1 = TablePayload(
@@ -342,7 +344,7 @@ def test_vertical_continuation_without_repeated_headers():
         ),
     )
 
-    # La página 2 arranca directamente con filas sin encabezados reales (o inferidos Col_1, Col_2...)
+    # Page 2 starts with rows and has no real headers (or inferred Col_1, Col_2...)
     table_p2 = TablePayload(
         caption=None,
         headers=["Col_1", "Col_2", "Col_3"],
@@ -376,7 +378,7 @@ def test_vertical_continuation_without_repeated_headers():
 
 
 def test_vertical_continuation_with_fuzzy_matching_headers_and_dedup():
-    """Valida fusión vertical con encabezados con tildes/espacios y deduplicación si el LLM extrajo el encabezado en row 0."""
+    """Joins vertically when headers differ in accents or spaces, and drops a header row the model put in row 0."""
     postprocessor = DocumentPostprocessor()
 
     table_p1 = TablePayload(
@@ -385,12 +387,12 @@ def test_vertical_continuation_with_fuzzy_matching_headers_and_dedup():
         split_metadata=TableSplitMetadata(table_id="t_fact", has_subsequent_continuation=True),
     )
 
-    # Página 2 repite encabezados con pequeñas diferencias de acento/espacio
-    # y accidentalmente puso la fila de encabezados como fila 0 de rows
+    # Page 2 repeats the headers with small accent and space differences
+    # and also has the header row as row 0 of rows
     table_p2 = TablePayload(
         headers=["codigo", "descripcion ", "monto neto"],
         rows=[
-            ["CÓDIGO", "DESCRIPCIÓN", "MONTO NETO"],  # Fila duplicada por el OCR
+            ["CÓDIGO", "DESCRIPCIÓN", "MONTO NETO"],  # Row duplicated by the OCR
             ["C2", "Item B", "200"],
         ],
         split_metadata=TableSplitMetadata(
@@ -412,14 +414,14 @@ def test_vertical_continuation_with_fuzzy_matching_headers_and_dedup():
 
     assert len(result.unified_tables) == 1
     unified = result.unified_tables[0]
-    # La fila duplicada de encabezados en row 0 debe haberse omitido
+    # The duplicate header row in row 0 was dropped
     assert len(unified.rows) == 2
     assert unified.rows[0] == ["C1", "Item A", "100"]
     assert unified.rows[1] == ["C2", "Item B", "200"]
 
 
 def test_multiple_independent_tables_same_page():
-    """Valida que dos tablas en la misma página sin relación se conserven de forma independiente."""
+    """Two unrelated tables on the same page stay separate."""
     postprocessor = DocumentPostprocessor()
 
     table_a = TablePayload(
@@ -452,13 +454,13 @@ def test_multiple_independent_tables_same_page():
 
 
 def test_horizontal_continuation_isolated_from_older_pages_with_same_local_id():
-    """Valida que una continuación horizontal en la página 3 resuelva a la tabla de la misma página
+    """A horizontal continuation on page 3 resolves to the table on its own page.
 
-    y no se fusione erróneamente con una tabla de la página 1 que compartía el mismo ID local ('table_2').
+    It must not join a table on page 1 that has the same local ID ('table_2').
     """
     postprocessor = DocumentPostprocessor()
 
-    # Página 1: table_1 e independiente table_2 (Precio y Stock)
+    # Page 1: table_1 and an unrelated table_2 (price and stock)
     p1_t1 = TablePayload(
         headers=["ID", "PRODUCTO"],
         rows=[["PRD-01", "Servidor"]],
@@ -477,7 +479,7 @@ def test_horizontal_continuation_isolated_from_older_pages_with_same_local_id():
         ],
     )
 
-    # Página 3: tabla con ID local 'table_2' y continuación horizontal 'table_3' (continuation_of_id='table_2')
+    # Page 3: table with local ID 'table_2' and horizontal continuation 'table_3' (continuation_of_id='table_2')
     p3_t2 = TablePayload(
         headers=["RUT", "NOMBRE", "CARGO"],
         rows=[["15.234.887-2", "Ricardo", "Cloud"]],
@@ -503,19 +505,51 @@ def test_horizontal_continuation_isolated_from_older_pages_with_same_local_id():
 
     result = postprocessor.process("doc-cross-scope", "evaluacion.pdf", [p1, p3])
 
-    # Deben existir exactamente 3 tablas unificadas:
-    # 1. p1_t1 (2 columnas)
-    # 2. p1_t2 (3 columnas) - INTOCADA, no debe tener columnas de evaluación
-    # 3. p3_t2 + p3_t3 (6 columnas: RUT, NOMBRE, CARGO, EVAL_Q1, EVAL_Q2, RESULTADO_GLOBAL)
+    # There are exactly 3 unified tables:
+    # 1. p1_t1 (2 columns)
+    # 2. p1_t2 (3 columns) - untouched, without the evaluation columns
+    # 3. p3_t2 + p3_t3 (6 columns: RUT, NOMBRE, CARGO, EVAL_Q1, EVAL_Q2, RESULTADO_GLOBAL)
     assert len(result.unified_tables) == 3
 
-    # Validar tabla 2 de la página 1 intacta
+    # Table 2 of page 1 is untouched
     t2_p1 = result.unified_tables[1]
     assert t2_p1.headers == ["PRECIO_USD", "STOCK_DISPONIBLE", "UBICACIÓN_BODEGA"]
     assert len(t2_p1.rows[0]) == 3
 
-    # Validar tabla fusionada de la página 3 con sus 6 columnas unificadas
+    # The joined table of page 3 has its 6 columns
     t_unified_p3 = result.unified_tables[2]
     assert t_unified_p3.headers == ["RUT", "NOMBRE", "CARGO", "EVAL_Q1", "EVAL_Q2", "RESULTADO_GLOBAL"]
     assert len(t_unified_p3.rows[0]) == 6
     assert t_unified_p3.rows[0] == ["15.234.887-2", "Ricardo", "Cloud", "94.5%", "96.2%", "APROBADO"]
+
+
+@pytest.mark.parametrize("second_page", [1, 2], ids=["same_page", "two_pages"])
+@pytest.mark.parametrize(
+    ("first", "second", "expected_count"),
+    [
+        pytest.param((None, None), (None, None), 2, id="no_fields"),
+        pytest.param(("  ", ""), ("  ", ""), 2, id="blank_fields"),
+        pytest.param((CENSORED_SENTINEL, CENSORED_SENTINEL), (CENSORED_SENTINEL, CENSORED_SENTINEL), 2, id="covered"),
+        pytest.param(("15.111.222-K", "Pedro Soto"), (" 15.111.222-k ", "  PEDRO SOTO "), 1, id="same_card"),
+        pytest.param(("15.111.222-3", None), ("15.111.222-3", None), 1, id="same_number_only"),
+        pytest.param(("15.111.222-3", None), ("15.111.222-3", "Pedro Soto"), 2, id="name_only_on_second"),
+        pytest.param(("15.111.222-3", "Pedro Soto"), ("19.333.444-5", "Pedro Soto"), 2, id="same_name"),
+        pytest.param(
+            (f"15.111.{CENSORED_SENTINEL}", None), (f"15.111.{CENSORED_SENTINEL}", None), 2, id="partly_covered"
+        ),
+    ],
+)
+def test_credential_is_a_duplicate_only_when_there_is_data_to_compare(first, second, expected_count, second_page):
+    cards = [IdentityCredentialPayload(id_number=number, full_name=name) for number, name in (first, second)]
+    blocks = [
+        DocumentBlock(reading_order_index=index, block_type=BlockType.IDENTITY_CREDENTIAL, credential_data=card)
+        for index, card in enumerate(cards, start=1)
+    ]
+    if second_page == 1:
+        pages = [PageExtraction(page_number=1, blocks=blocks)]
+    else:
+        pages = [PageExtraction(page_number=number, blocks=[block]) for number, block in enumerate(blocks, start=1)]
+
+    result = DocumentPostprocessor().process("doc-cards", "cards.pdf", pages)
+
+    assert result.extracted_credentials == cards[:expected_count]
