@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# Carga variables del archivo .env a os.environ (esencial para LangChain/LangSmith tracing nativo)
+# Loads .env into os.environ, where LangChain and LangSmith read their tracing variables.
 load_dotenv(override=True)
 
 
@@ -20,88 +20,100 @@ class Settings(BaseSettings):
 
     CORS_ORIGINS: str = Field(
         default="*",
-        description="Orígenes permitidos para CORS (separados por coma o '*').",
+        description="Origins allowed by CORS, separated by commas. '*' allows any.",
     )
 
     @property
     def cors_origins_list(self) -> list[str]:
-        """Convierte la cadena de orígenes CORS a una lista limpia de strings."""
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
-    # Proveedor y Modelo de IA
+    # Model and provider
     LLM_PROVIDER: str = Field(
         default="auto",
-        description="Proveedor forzado: 'google', 'openai' o 'auto' (detecta según el modelo o clave).",
+        description=(
+            "'google', 'openai' or 'auto'. A model name that contains 'gemini', or starts with 'gpt', 'o1', 'o3' or "
+            "'o4', decides first. 'auto' picks Google when only Gemini is configured, and OpenAI otherwise."
+        ),
     )
     OPENAI_MODEL: str = Field(
         default="gemini-3.8-flash",
-        description="Modelo multimodal a invocar (e.g. 'gemini-3.8-flash', 'gpt-5.6-terra', 'gpt-4o').",
+        description=(
+            "Multimodal model to call, from either provider, e.g. 'gemini-3.8-flash', 'gpt-5.6-terra' or 'gpt-4o'."
+        ),
     )
     OPENAI_REASONING_EFFORT: str | None = Field(
         default="medium",
-        description="Nivel de esfuerzo de pensamiento ('low', 'medium', 'high').",
+        description=(
+            "Reasoning effort ('low', 'medium' or 'high') sent to OpenAI models whose name starts with 'gpt-5', 'o1', "
+            "'o3' or 'o4'. Other models do not get it."
+        ),
     )
 
-    # Credenciales de Google Gemini / AI Studio
     GEMINI_API_KEY: SecretStr = Field(
         default=SecretStr(""),
-        description="API Key de Google Gemini (AI Studio).",
+        description="API key of Google Gemini, from AI Studio.",
     )
     GOOGLE_API_KEY: SecretStr = Field(
         default=SecretStr(""),
-        description="Alias estándar para la API Key de Google Gemini.",
+        description="Used as the Gemini key when GEMINI_API_KEY is empty.",
     )
 
-    # Credenciales de OpenAI
     OPENAI_API_KEY: SecretStr = Field(
         default=SecretStr(""),
-        description="API Key de OpenAI.",
+        description="API key of OpenAI, or of the server at OPENAI_BASE_URL.",
     )
     OPENAI_BASE_URL: str | None = Field(
         default=None,
-        description="URL base personalizada para APIs compatibles con OpenAI (e.g. Ollama, vLLM, LM Studio en red local).",
+        description=(
+            "Base URL of an OpenAI-compatible server, e.g. Ollama, vLLM or LM Studio. With it, no key is needed."
+        ),
     )
 
-    # Restricciones de Ingesta
+    # Upload limits
     MAX_UPLOAD_SIZE_MB: int = Field(
         default=25,
         ge=1,
         le=100,
-        description="Tamaño máximo permitido en Megabytes para PDFs subidos.",
+        description="Largest PDF accepted, in MB of 1024 x 1024 bytes.",
     )
     MAX_PAGES_PER_DOCUMENT: int = Field(
         default=10,
         ge=1,
         le=50,
-        description="Límite superior de páginas a procesar para mantener latencia controlada.",
+        description="A PDF with more pages is rejected. This keeps the latency under control.",
     )
 
-    # Pipeline Visual (pypdfium2)
+    # Rendering (pypdfium2)
     PDF_RENDER_DPI: int = Field(
         default=150,
         ge=72,
         le=300,
-        description="Resolución de rasterizado. 150 DPI ofrece equilibrio óptimo entre tokens y OCR.",
+        description=(
+            "Resolution the pages are rendered at. An image over 2048 px on its longest side is reduced to that size "
+            "before it is sent to the model. 150 DPI balances tokens and legibility."
+        ),
     )
     MAX_PAGE_DIMENSION_POINTS: int = Field(
         default=5000,
         ge=500,
         le=15000,
-        description="Dimensión máxima en puntos por página para neutralizar bombas de píxeles.",
+        description=(
+            "A PDF with a page wider or taller than this, in points, is rejected. It guards against pixel bombs."
+        ),
     )
 
-    # Hardening y Control de Recursos (Autónomo para Local/VPS)
+    # Security and resource limits
     MAX_CONCURRENT_JOBS: int = Field(
         default=3,
         ge=1,
         le=20,
-        description="Máximo de documentos procesados simultáneamente para blindar la memoria RAM.",
+        description="Documents processed at once. Others get a 503, to protect the memory.",
     )
     RATE_LIMIT_PROCESS_PER_MINUTE: int = Field(
         default=10,
         ge=1,
         le=120,
-        description="Límite de solicitudes de procesamiento por minuto por IP.",
+        description="Requests to process a document allowed per client IP in any 60 seconds.",
     )
     CLIENT_IP_HEADER: str | None = Field(
         default=None,
@@ -111,70 +123,77 @@ class Settings(BaseSettings):
         default=3,
         ge=1,
         le=10,
-        description="Máximo de páginas de un mismo documento procesadas concurrentemente por el modelo.",
+        description="Pages of one document sent to the model at once.",
     )
     DOCUMENT_TIMEOUT_SECONDS: int = Field(
         default=600,
         ge=10,
         le=1800,
-        description="Límite de tiempo máximo en segundos para procesar un documento antes de timeout.",
+        description=(
+            "Seconds to render and extract a document before a 504. It is also the timeout of the OpenAI client, "
+            "which applies it to each network operation, such as one read, not to the whole request."
+        ),
     )
     STRICT_CSP_ENABLED: bool = Field(
         default=True,
-        description="Activar Content-Security-Policy estricta en las cabeceras HTTP.",
+        description="Send the Content-Security-Policy header.",
     )
 
-    # Observabilidad y Logging Estructurado
+    # Logging
     JSON_LOGS_ENABLED: bool = Field(
         default=False,
-        description="Activar salida de logs en formato JSON estructurado para entornos de producción/VPS.",
+        description="Write the logs of the service as one JSON object per line.",
     )
 
-    # Caché Idempotente en Memoria (RAM)
+    # Cache
     CACHE_ENABLED: bool = Field(
         default=True,
-        description="Activar caché en memoria por hash SHA-256 para evitar reprocesamiento y consumo duplicado de LLM.",
+        description=(
+            "Keep results in memory, keyed by the SHA-256 of the PDF, the model and the DPI, so that a repeated upload "
+            "does not call the model again."
+        ),
     )
     CACHE_MAX_ENTRIES: int = Field(
         default=50,
         ge=5,
         le=500,
-        description="Número máximo de documentos extraídos retenidos simultáneamente en memoria (LRU).",
+        description="Results kept in the cache. The least recently used one is dropped first.",
     )
     CACHE_TTL_SECONDS: int = Field(
         default=3600,
         ge=60,
         le=86400,
-        description="Tiempo de vida en segundos para las entradas en caché antes de expiración (1 hora por defecto).",
+        description="Seconds a cached result is valid, counted from when it was stored.",
     )
 
-    # Telemetría y Métricas (Formato Prometheus)
+    # Metrics
     METRICS_ENABLED: bool = Field(
         default=True,
-        description="Habilitar endpoint /metrics en formato texto plano estándar de Prometheus.",
+        description="Serve /metrics in the Prometheus text format. When off, it answers 404.",
     )
 
-    # Parada Ordenada (Graceful Shutdown)
+    # Graceful shutdown
     GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS: int = Field(
         default=15,
         ge=1,
         le=60,
-        description="Tiempo máximo de espera en segundos para que los trabajos en vuelo finalicen antes del cierre.",
+        description=(
+            "Seconds the shutdown hook of the application waits for running jobs. Uvicorn waits for open requests "
+            "before it calls the hook, and this does not limit that wait."
+        ),
     )
 
     @property
     def max_upload_size_bytes(self) -> int:
-        """Devuelve el límite de subida en bytes para validación temprana en FastAPI."""
         return self.MAX_UPLOAD_SIZE_MB * 1024 * 1024
 
     @property
     def effective_gemini_key(self) -> str:
-        """Obtiene la clave activa de Google Gemini."""
         return self.GEMINI_API_KEY.get_secret_value().strip() or self.GOOGLE_API_KEY.get_secret_value().strip()
 
     @property
     def effective_openai_key(self) -> str:
-        """Obtiene la clave activa de OpenAI o una clave placeholder para endpoints locales (Ollama/vLLM)."""
+        """The OpenAI key. Local servers such as Ollama or vLLM need none, so they get a placeholder."""
         key = self.OPENAI_API_KEY.get_secret_value().strip()
         if not key and self.OPENAI_BASE_URL:
             return "local-model-no-key-required"
@@ -189,7 +208,7 @@ class Settings(BaseSettings):
         return bool(self.effective_openai_key) or bool(self.OPENAI_BASE_URL)
 
     def get_provider_for_model(self, model_name: str) -> str:
-        """Determina el proveedor (google u openai) según el nombre del modelo o las claves."""
+        """The provider of a model. Its name decides, then LLM_PROVIDER, then the keys that are set."""
         m = model_name.lower().strip()
         if "gemini" in m:
             return "google"
@@ -218,7 +237,6 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    """Singleton cacheado para las settings de la aplicación."""
     return Settings()
 
 

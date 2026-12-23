@@ -10,7 +10,6 @@ client = TestClient(app)
 
 
 def test_telemetry_registry_record_methods():
-    """Valida los métodos de registro atómico del colector de telemetría."""
     reg = InMemoryMetricsRegistry()
 
     reg.record_request("POST", "/api/v1/documents/process", 200, 0.45)
@@ -36,7 +35,6 @@ def test_telemetry_registry_record_methods():
 
 
 def test_prometheus_exposition_format():
-    """Valida la generación de métricas compatibles con el estándar de texto plano de Prometheus."""
     reg = InMemoryMetricsRegistry()
     reg.record_request("POST", "/api/v1/documents/process", 200, 1.25)
     reg.record_cache_hit()
@@ -103,7 +101,6 @@ def test_endpoint_label_is_the_route_template(monkeypatch):
 
 
 def test_http_endpoint_metrics():
-    """Valida la respuesta del endpoint público /metrics a través de HTTP."""
     response = client.get("/metrics")
     assert response.status_code == 200
     assert "text/plain" in response.headers["content-type"]
@@ -112,7 +109,6 @@ def test_http_endpoint_metrics():
 
 
 def test_http_endpoint_telemetry_json():
-    """Valida la respuesta del endpoint de telemetría en JSON /api/v1/telemetry."""
     response = client.get("/api/v1/telemetry")
     assert response.status_code == 200
     payload = response.json()

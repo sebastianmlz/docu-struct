@@ -19,18 +19,18 @@ class InMemoryMetricsRegistry:
         self._lock = threading.Lock()
         self._start_time = time.time()
 
-        # Contadores por etiquetas: (method, endpoint, status_code) -> count
+        # (method, endpoint, status_code) -> count
         self._http_requests: dict[tuple[str, str, int], int] = defaultdict(int)
 
-        # Histogramas de duración HTTP
+        # HTTP duration histogram
         self._duration_sum: float = 0.0
         self._duration_count: int = 0
         self._duration_buckets: dict[float, int] = defaultdict(int)
 
-        # Medidores de estado (Gauges)
+        # Gauges
         self._active_concurrency_jobs: int = 0
 
-        # Contadores de dominio
+        # Domain counters
         self._documents_processed: int = 0
         self._pages_rasterized: int = 0
         self._cache_hits: int = 0
@@ -40,7 +40,6 @@ class InMemoryMetricsRegistry:
         self._model_retries: int = 0
 
     def record_request(self, method: str, endpoint: str, status_code: int, duration_seconds: float) -> None:
-        """Registra una petición HTTP procesada con su latencia."""
         with self._lock:
             self._http_requests[(method.upper(), endpoint, status_code)] += 1
 
@@ -52,12 +51,10 @@ class InMemoryMetricsRegistry:
                     self._duration_buckets[bucket] += 1
 
     def set_active_concurrency(self, active_count: int) -> None:
-        """Actualiza el medidor de ranuras de concurrencia ocupadas."""
         with self._lock:
             self._active_concurrency_jobs = max(0, active_count)
 
     def record_document_processed(self, pages_count: int) -> None:
-        """Incrementa el contador de documentos completados y páginas rasterizadas."""
         with self._lock:
             self._documents_processed += 1
             self._pages_rasterized += pages_count
@@ -83,7 +80,7 @@ class InMemoryMetricsRegistry:
             self._model_retries += 1
 
     def to_json(self) -> dict[str, Any]:
-        """Genera un resumen en formato JSON para monitorización rápida."""
+        """Summary of the metrics, as served by /api/v1/telemetry."""
         with self._lock:
             uptime = time.time() - self._start_time
             avg_duration = self._duration_sum / self._duration_count if self._duration_count > 0 else 0.0
@@ -193,5 +190,4 @@ class InMemoryMetricsRegistry:
         return "\n".join(lines)
 
 
-# Singleton de telemetría global
 telemetry_registry = InMemoryMetricsRegistry()

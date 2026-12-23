@@ -16,47 +16,41 @@ _PDFIUM_LOCK = threading.Lock()
 
 
 class PDFProcessingError(Exception):
-    """Excepción base para fallos durante el procesamiento de PDFs."""
+    """Base error of PDF processing."""
 
 
 class CorruptPDFError(PDFProcessingError):
-    """Lanzada cuando el archivo no es un PDF válido o está corrupto."""
+    """The file is not a PDF or it is damaged."""
 
 
 class ExceededPageLimitError(PDFProcessingError):
-    """Lanzada cuando el documento supera el límite de páginas permitido."""
+    """The document has more pages than the limit."""
 
 
 class EmptyPDFError(PDFProcessingError):
-    """Lanzada cuando el documento no contiene páginas procesables."""
+    """The document has no pages."""
 
 
 class PageDimensionExceededError(PDFProcessingError):
-    """Lanzada cuando las dimensiones de una página exceden los límites seguros."""
+    """A page is larger than the limit."""
 
 
 class RenderedPage(BaseModel):
-    """Representación en memoria de una página renderizada."""
-
-    page_number: int = Field(ge=1, description="Número de página (1-indexed).")
-    width_px: int = Field(ge=1, description="Ancho de la imagen renderizada en píxeles.")
-    height_px: int = Field(ge=1, description="Alto de la imagen renderizada en píxeles.")
+    page_number: int = Field(ge=1, description="Page number, starting at 1.")
+    width_px: int = Field(ge=1, description="Rendered width in pixels, before any reduction for the model.")
+    height_px: int = Field(ge=1, description="Rendered height in pixels, before any reduction for the model.")
     image_base64_uri: str = Field(
-        description="Data URI en base64 listo para inyectar en LangChain / OpenAI multimodal."
+        description="The page as a JPEG in a base64 data URI, as sent to the model.",
     )
 
 
 class RenderedDocument(BaseModel):
-    """Documento completo rasterizado en memoria."""
-
-    total_pages: int = Field(ge=1, description="Número total de páginas renderizadas.")
-    dpi: int = Field(ge=72, description="DPI utilizado para la rasterización.")
-    pages: list[RenderedPage] = Field(default_factory=list, description="Lista de páginas renderizadas.")
+    total_pages: int = Field(ge=1, description="Number of rendered pages.")
+    dpi: int = Field(ge=72, description="DPI the pages were rendered at.")
+    pages: list[RenderedPage] = Field(default_factory=list, description="The rendered pages, in order.")
 
 
 class PDFConverterService:
-    """Servicio de alto rendimiento para rasterización de PDFs a imágenes en memoria."""
-
     def __init__(
         self,
         dpi: int | None = None,
@@ -64,7 +58,7 @@ class PDFConverterService:
     ) -> None:
         self.dpi = dpi or settings.PDF_RENDER_DPI
         self.max_pages = max_pages or settings.MAX_PAGES_PER_DOCUMENT
-        # 72 puntos por pulgada es la escala estándar en PDF
+        # PDF sizes are in points, 72 per inch.
         self.render_scale = self.dpi / 72.0
 
     def convert(self, pdf_bytes: bytes) -> RenderedDocument:

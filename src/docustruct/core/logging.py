@@ -13,25 +13,21 @@ request_id_ctx: ContextVar[str] = ContextVar("request_id", default="-")
 
 
 def get_request_id() -> str:
-    """Retorna el identificador de solicitud correlacionado actual."""
     return request_id_ctx.get()
 
 
 def set_request_id(req_id: str) -> None:
-    """Fija el identificador de correlación para el contexto de ejecución asíncrono actual."""
     request_id_ctx.set(req_id)
 
 
 class RequestIdFilter(logging.Filter):
-    """Filtro de logging que inyecta automáticamente request_id en cada LogRecord."""
-
     def filter(self, record: logging.LogRecord) -> bool:
         record.request_id = get_request_id()
         return True
 
 
 class StructuredJSONFormatter(logging.Formatter):
-    """Formateador que emite eventos de log en formato JSON estructurado de una sola línea."""
+    """Writes each log record as one line of JSON."""
 
     def format(self, record: logging.LogRecord) -> str:
         log_payload = {
@@ -47,7 +43,7 @@ class StructuredJSONFormatter(logging.Formatter):
         if record.exc_info:
             log_payload["exception"] = self.formatException(record.exc_info)
 
-        # Capturar atributos extra personalizados pasados al log
+        # Attributes not listed here go under `extra`: those passed with `extra=`, and `taskName`, which Python adds.
         standard_attrs = {
             "name",
             "msg",
@@ -80,7 +76,7 @@ class StructuredJSONFormatter(logging.Formatter):
 
 
 def setup_logging() -> None:
-    """Configura el formato y nivel de logging del sistema según el entorno."""
+    """Sends the logs to stdout, as text or JSON, at the level that DEBUG sets."""
     log_level = logging.DEBUG if settings.DEBUG else logging.INFO
 
     handler = logging.StreamHandler(sys.stdout)
@@ -107,7 +103,7 @@ def setup_logging() -> None:
     logger = logging.getLogger("docustruct")
     logger.setLevel(log_level)
     logger.info(
-        "Sistema de logging inicializado. Formato JSON: %s, Nivel: %s",
+        "Logging ready. JSON format: %s, level: %s",
         settings.JSON_LOGS_ENABLED,
         logging.getLevelName(log_level),
     )

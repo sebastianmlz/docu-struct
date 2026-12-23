@@ -12,7 +12,6 @@ from docustruct.core.config import Settings
 
 @pytest.fixture
 def test_settings() -> Settings:
-    """Fixture para settings en entorno de testing."""
     return Settings(
         DEBUG=True,
         OPENAI_API_KEY=SecretStr("sk-test-key-mock-12345"),
@@ -24,7 +23,7 @@ def test_settings() -> Settings:
 
 @pytest.fixture(autouse=True)
 def reset_in_memory_state():
-    """Limpia el estado en memoria de rate limiter y caché entre cada test para evitar interferencias."""
+    """Clears the rate limiter and the cache, so that tests do not affect each other."""
     from docustruct.core.cache import document_cache
     from docustruct.core.security import rate_limiter
 

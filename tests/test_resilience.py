@@ -23,27 +23,23 @@ client = TestClient(app)
 
 @pytest.mark.asyncio
 async def test_concurrency_guard_drain_and_shutdown():
-    """Valida el drenado ordenado de trabajos concurrentes y el rechazo de nuevas peticiones."""
     guard = ConcurrencyGuard(max_slots=2)
 
-    # 1. Adquirir una ranura simulando un trabajo pesado en vuelo
+    # One slot taken, as by a job in progress.
     async with guard.acquire_slot():
         assert guard.active_jobs == 1
 
-        # En otra corrutina, iniciar el drenado con timeout
         drain_task = asyncio.create_task(guard.drain(timeout_seconds=2.0))
         await asyncio.sleep(0.05)
 
-        # Intentar adquirir otra ranura durante el drenado debe fallar de inmediato
+        # While draining, new jobs are rejected.
         with pytest.raises(ServerCapacityExceededError) as exc_info:
             async with guard.acquire_slot():
                 pass
         assert "apagado ordenado" in str(exc_info.value)
 
-        # Liberar la ranura saliendo del context manager
         await asyncio.sleep(0.1)
 
-    # El drenado debe completarse exitosamente
     drain_result = await drain_task
     assert drain_result is True
     assert guard.active_jobs == 0
@@ -55,7 +51,7 @@ def api_log_messages(caplog):
 
 
 def test_idempotent_cache_hit_on_process_endpoint(caplog):
-    """Valida que una petición idéntica se sirva desde la caché con cabecera X-Cache-Status: HIT."""
+    """A repeated upload is served from the cache."""
     caplog.set_level(logging.INFO, logger="docustruct")
     document_cache.clear()
     dummy_pdf_content = b"%PDF-1.4 \n%idempotent-test-content-stream\n%%EOF"
@@ -77,7 +73,7 @@ def test_idempotent_cache_hit_on_process_endpoint(caplog):
     ):
         mock_extract.return_value = mock_page_extraction
 
-        # 1ra petición: Debe ser un MISS de caché y ejecutar el modelo
+        # First request: a miss, which calls the model.
         files = {"file": ("reporte_idempotente.pdf", dummy_pdf_content, "application/pdf")}
         resp1 = client.post("/api/v1/documents/process", files=files)
 
@@ -85,30 +81,31 @@ def test_idempotent_cache_hit_on_process_endpoint(caplog):
         assert resp1.headers.get("x-cache-status") == "MISS"
         assert mock_extract.call_count == 1
 
-        # 2da petición: Debe ser un HIT de caché y NO volver a invocar el modelo
+        # Second request: a hit, with no new model call.
         resp2 = client.post("/api/v1/documents/process", files=files)
 
         assert resp2.status_code == 200
         assert resp2.headers.get("x-cache-status") == "HIT"
-        # La cuenta de llamadas al LLM debe permanecer en 1 (cero consumo adicional)
         assert mock_extract.call_count == 1
         assert "recuperado desde la caché idempotente" in resp2.json()["message"]
         # The file name can hold personal data.
         messages = api_log_messages(caplog)
+        # The logs at the start and the end of the processing are among the messages checked below.
+        assert any("Processing request" in message for message in messages)
+        assert any("Document processed" in message for message in messages)
         assert any("Served from the cache" in message for message in messages)
         assert not [message for message in messages if "reporte_idempotente" in message]
 
 
 @pytest.mark.asyncio
 async def test_vision_extractor_full_jitter_retry_on_429():
-    """Valida que ante una respuesta 429 transitoria se aplique reintento con jitter y se registre en telemetría."""
+    """After a 429 the service waits, tries again and counts the retry."""
     initial_retries = telemetry_registry.to_json()["model_retries"]
 
     service = VisionExtractorService()
     mock_extraction = PageExtraction(page_number=1, blocks=[])
 
     mock_chain = MagicMock()
-    # Falla el 1er intento con RateLimitError (429) y tiene éxito en el 2do intento
     mock_chain.ainvoke = AsyncMock(
         side_effect=[
             ModelRateLimitError("Rate limit exceeded"),
@@ -129,9 +126,7 @@ async def test_vision_extractor_full_jitter_retry_on_429():
 
         assert result.page_number == 1
         assert mock_chain.ainvoke.call_count == 2
-        # Validar que asyncio.sleep fue llamado para el backoff con jitter
         assert mock_sleep.call_count == 1
-        # Validar que se registró en la telemetría
         assert telemetry_registry.to_json()["model_retries"] == initial_retries + 1
 
 
