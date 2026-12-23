@@ -49,7 +49,7 @@ docs/         Git workflow
 
 - Process PDFs and page images in memory. Never write them to disk.
 - Document content is untrusted and may be personal data. Never log it, including in exception messages. Never commit real documents; use synthetic ones.
-- Table joining is deterministic code that does not call the model (`src/docustruct/services/postprocessor.py`). It must never lose or move a value in silence.
+- Table joining is deterministic code that does not call the model (`src/docustruct/services/table_joiner.py`). It must never lose or move a value in silence.
 - Tests never call real model APIs. Mock `VisionExtractorService.aextract_page` or pass `llm_instance`. The settings load `.env`, so a call that is not mocked can use a real key.
 - A bug fix comes with a test that fails without it. Do not weaken, skip or delete a test to make it pass.
 - Never commit `.env` or API keys. `.env.example` lists the common variables.
