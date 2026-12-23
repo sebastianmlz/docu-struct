@@ -713,24 +713,228 @@ def test_parts_with_nothing_in_them_are_kept_or_skipped():
     assert warnings_of(result) == []
 
 
-def test_halves_with_the_same_numbered_headers_add_columns():
-    result = join(page(1, table(["Col_1"], [["a"]]), continuation(["Col_1"], [["b"]], split_type=HORIZONTAL)))
+# Halves of a wide table
 
-    assert result.unified_tables[0].headers == ["Col_1", "Col_Ext_1"]
-    assert rows_of(result) == [[["a", "b"]]]
+
+def half(headers, rows, table_id="t2", **kwargs) -> TablePayload:
+    return continuation(headers, rows, table_id, split_type=HORIZONTAL, **kwargs)
+
+
+def warning(code: str, rows: list[int], table_id: str = "t1") -> dict:
+    return {"code": code, "table_id": table_id, "rows": rows}
 
 
 @pytest.mark.parametrize(
-    ("left", "right", "tables"),
-    [([["1"]], [["a"], ["b"]], 1), ([["1"]], [["a"], ["b"], ["c"]], 2), ([], [["a"], ["b"]], 1)],
-    ids=["one more row", "two more rows", "no rows on the left"],
+    ("left", "right"),
+    [
+        ([["1"], ["2"]], [["a"]]),
+        ([["1"]], [["a"], ["b"]]),
+        ([["1"]], [["a"], ["b"], ["c"]]),
+        ([], [["a"]]),
+        ([["1"]], []),
+    ],
+    ids=["fewer rows", "one more row", "two more rows", "no rows on the left", "no rows on the right"],
 )
-def test_rows_that_a_half_may_have(left, right, tables):
-    half = continuation(["City"], right, split_type=HORIZONTAL)
+def test_halves_with_a_different_number_of_rows_stay_separate(left, right):
+    result = join(page(1, table(["ID"], left), half(["City"], right)))
 
-    result = join(page(1, table(["ID"], left), half))
+    assert rows_of(result) == [left, right]
+    assert warnings_of(result) == [warning("uneven_halves", [], "t2")]
 
-    assert len(result.unified_tables) == tables
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        [[table(HEADERS, [ROW_1]), half(HEADERS, [["Amount", "ID", "Name"], ROW_2])]],
+        [[table(["ID"], [["1"]])], [], [half(["City"], [])]],
+    ],
+    ids=["same headers", "no parent"],
+)
+def test_other_separate_tables_are_not_reported_as_uneven(pages):
+    result = join(*[page(number, *part) for number, part in enumerate(pages, start=1)])
+
+    assert len(result.unified_tables) == 2
+    assert warnings_of(result) == []
+
+
+PEOPLE = [["1", "Ana"], ["2", ""]]  # under "ID" and "Name"
+CITIES = [["1", "Ana", "Quito"], ["2", "", "Loja"]]
+
+
+@pytest.mark.parametrize(
+    ("name", "values"),
+    [("ID", ["1", "2"]), ("\u00edd.", ["1", "2"]), ("ID", [" 1 ", "2"])],
+    ids=["same name", "other case and accents", "outer spaces"],
+)
+def test_repeated_column_with_the_same_values_is_dropped(name, values):
+    right = half([name, "City"], [[values[0], "Quito"], [values[1], "Loja"]])
+
+    result = join(page(1, table(["ID", "Name"], PEOPLE), right))
+
+    assert result.unified_tables[0].headers == ["ID", "Name", "City"]
+    assert rows_of(result) == [CITIES]
+    assert warnings_of(result) == []
+
+
+def test_null_and_empty_cells_are_the_same_value():
+    result = join(page(1, table(["ID", "Name"], PEOPLE), half(["Name"], [["Ana"], [None]])))
+
+    assert rows_of(result) == [PEOPLE]
+    assert warnings_of(result) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "values", "differing"),
+    [
+        ("ID", ["2", "1"], [0, 1]),
+        ("ID", ["1", "3"], [1]),
+        ("ID", ["1", None], [1]),
+        ("id", ["9", "2"], [0]),
+    ],
+    ids=["rows in another order", "one value", "value against null", "other case"],
+)
+def test_repeated_column_with_other_values_is_added_and_reported(name, values, differing):
+    right = half([name, "City"], [[values[0], "Quito"], [values[1], "Loja"]])
+
+    result = join(page(1, table(["ID", "Name"], PEOPLE), right))
+
+    assert result.unified_tables[0].headers == ["ID", "Name", name, "City"]
+    assert rows_of(result) == [[["1", "Ana", values[0], "Quito"], ["2", "", values[1], "Loja"]]]
+    assert warnings_of(result) == [warning("different_repeated_column", differing)]
+
+
+@pytest.mark.parametrize(
+    ("values", "added", "differing"),
+    [(["1", "3"], False, []), (["2", "4"], False, []), (["1", "4"], True, [1])],
+    ids=["as the first", "as the second", "as neither"],
+)
+def test_repeated_column_of_a_name_that_the_table_has_twice(values, added, differing):
+    left = table(["Total", "Date", "Total"], [["1", "May", "2"], ["3", "June", "4"]])
+    right = half(["Total", "City"], [[values[0], "Quito"], [values[1], "Loja"]])
+
+    result = join(page(1, left, right))
+
+    assert result.unified_tables[0].headers == ["Total", "Date", "Total", *(["Total"] if added else []), "City"]
+    assert [row[:3] for row in rows_of(result)[0]] == [["1", "May", "2"], ["3", "June", "4"]]
+    assert [row[-1] for row in rows_of(result)[0]] == ["Quito", "Loja"]
+    assert warnings_of(result) == ([warning("different_repeated_column", differing)] if added else [])
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "joined"),
+    [
+        (["ID", ""], ["", "City"], ["ID", "", "", "City"]),
+        (["Col_1"], ["Col_1"], ["Col_1", "Col_2"]),
+        (["ID", "Col_2"], ["Col_1", "Col_2"], ["ID", "Col_2", "Col_3", "Col_4"]),
+        ([], [], ["Col_1", "Col_2"]),
+        (["ID"], ["1", "2", "3"], ["ID", "1", "2", "3"]),
+        (["ID"], ["Campo 1", "C2", "col_3", "Col_04"], ["ID", "Campo 1", "C2", "col_3", "Col_04"]),
+    ],
+    ids=[
+        "blank in both",
+        "same numbered",
+        "numbered after names",
+        "no headers",
+        "bare numbers",
+        "other numbered forms",
+    ],
+)
+def test_columns_without_a_name_are_always_added(left, right, joined):
+    first, second = (["x"] * max(len(headers), 1) for headers in (left, right))  # the same value everywhere
+
+    result = join(page(1, table(left, [first]), half(right, [second])))
+
+    assert result.unified_tables[0].headers == joined
+    assert rows_of(result) == [[[*first, *second]]]
+    assert warnings_of(result) == []
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        ([["ID"], ["1"], ["2"]], [["Quito"], ["Loja"]]),
+        ([["1"], ["2"]], [["City"], ["Quito"], ["Loja"]]),
+        ([["ID"], ["1"], ["2"]], [["City"], ["Quito"], ["Loja"]]),
+    ],
+    ids=["in the first half", "in the second half", "in both halves"],
+)
+def test_repeated_header_row_of_a_half_is_dropped(left, right):
+    result = join(page(1, table(["ID"], left), half(["City"], right)))
+
+    assert rows_of(result) == [[["1", "Quito"], ["2", "Loja"]]]
+    assert warnings_of(result) == []
+
+
+def test_uneven_half_is_reported_with_its_final_id():
+    result = join(page(1, table(["ID"], [["1"]]), half(["City"], [["a"], ["b"]], table_id="t1")))
+
+    assert warnings_of(result) == [warning("uneven_halves", [], "t1_p1_b2")]
+
+
+def test_different_column_is_reported_with_the_final_id_of_the_table():
+    other = table(["Zip"], [["17"]])
+
+    result = join(page(1, other, table(["ID"], [["1"]]), half(["ID", "City"], [["2", "Quito"]])))
+
+    assert warnings_of(result) == [warning("different_repeated_column", [0], "t1_p1_b2")]
+
+
+def test_different_columns_of_several_halves_are_reported_once():
+    left = table(["ID"], [["1"], ["2"], ["3"]])
+    first = half(["ID", "A"], [["1", "a"], ["2", "b"], ["9", "c"]])
+    second = half(["ID", "B"], [["8", "d"], ["2", "e"], ["7", "f"]], table_id="t3")
+
+    result = join(page(1, left, first, second))
+
+    assert result.unified_tables[0].headers == ["ID", "ID", "A", "ID", "B"]
+    assert warnings_of(result) == [warning("different_repeated_column", [0, 2])]
+
+
+def test_different_column_and_extra_cells_are_both_reported():
+    result = join(page(1, table(["ID"], [["1", "late"]]), half(["ID", "City"], [["2", "Quito"]])))
+
+    assert result.unified_tables[0].headers == ["ID", "ID", "City", "Col_4"]
+    assert rows_of(result) == [[["1", "2", "Quito", "late"]]]
+    assert warnings_of(result) == [warning("different_repeated_column", [0]), warning("extra_cells", [0])]
+
+
+def test_uneven_half_and_its_extra_cells_are_both_reported():
+    result = join(page(1, table(["ID"], [["1"]]), half(["City"], [["a", "late"], ["b"]])))
+
+    assert warnings_of(result) == [warning("uneven_halves", [], "t2"), warning("extra_cells", [0], "t2")]
+
+
+@pytest.mark.parametrize("seed", range(50))
+def test_no_value_is_lost_or_changes_row_when_halves_are_joined(seed):
+    """Splits a wide table in two halves. The second one may show columns of the first, some with another value."""
+    rng = random.Random(seed)  # noqa: S311
+    names = rng.sample(NAMES, rng.randint(2, 6))
+    rows = [[None if rng.random() < 0.1 else f"{r}/{n}" for n in names] for r in range(rng.randint(1, 8))]
+    cut = rng.randint(1, len(names) - 1)
+    repeated = rng.sample(range(cut), rng.randint(0, cut))
+    order = rng.sample([*repeated, *range(cut, len(names))], len(repeated) + len(names) - cut)
+    right_headers = [rng.choice([names[i], names[i].upper(), names[i].lower()]) for i in order]
+    right_rows = [[row[i] for i in order] for row in rows]
+    changed = {}  # repeated column: the row where the second half has another value
+    for column, source in enumerate(order):
+        if source < cut and rng.random() < 0.3:
+            changed[column] = rng.randrange(len(rows))
+            right_rows[changed[column]][column] = f"{changed[column]}/other"
+
+    # Either half may show its header again as its first row.
+    left = [names[:cut]] if rng.random() < 0.5 else []
+    right = [[*right_headers]] if rng.random() < 0.5 else []
+    second = half(right_headers, [*right, *right_rows])
+    first = table(names[:cut], [*left, *(row[:cut] for row in rows)])
+    pages = [page(1, first, second)] if rng.random() < 0.5 else [page(1, first), page(2, second)]
+
+    result = join(*pages)
+
+    added = [column for column, source in enumerate(order) if source >= cut or column in changed]
+    assert result.unified_tables[0].headers == [*names[:cut], *(right_headers[c] for c in added)]
+    assert rows_of(result) == [[[*row[:cut], *(right_rows[r][c] for c in added)] for r, row in enumerate(rows)]]
+    differing = sorted(set(changed.values()))
+    assert warnings_of(result) == ([warning("different_repeated_column", differing)] if changed else [])
 
 
 def test_half_goes_to_the_named_table_of_the_previous_page():

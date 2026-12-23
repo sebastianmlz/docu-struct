@@ -3,13 +3,15 @@
 Two tables are joined only when the match is certain. No value is dropped or moved in silence.
 Headers, captions, cells and table ids are document content, so they are never logged.
 
-A join by position is valid only because of one assumption:
-a part without headers has the columns of the part just before it.
+A join by position is valid only because of two assumptions:
+a part without headers has the columns of the part just before it,
+and two halves of a wide table with the same number of rows have them in the same order.
 """
 
 import logging
 import re
 import unicodedata
+from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -106,18 +108,15 @@ def _rows_in_parent_order(
     """
     headers: Sequence[str | None] = child.headers
     rows = child.rows
-    if _has_real_headers(child.headers):
-        if rows and _header_keys(rows[0]) == _header_keys(headers):
-            rows = rows[1:]  # repeated header
-    elif rows and _names(rows[0]) == _names(parent.headers):
+    if not _has_real_headers(child.headers):
+        if not (rows and _names(rows[0]) == _names(parent.headers)):
+            width = len(child.headers) or max(map(len, rows), default=0)
+            if not (by_position and rows and width == len(parent.headers)) or _moves_names(parent.headers, rows[0]):
+                return None
+            return rows, True
         if len(_names(rows[0])) == 1 and _header_keys(rows[0]) != _header_keys(parent.headers):
             return None  # one name in another column can be a header or data
         headers, rows = rows[0], rows[1:]  # the first row is the header
-    else:
-        width = len(child.headers) or max(map(len, rows), default=0)
-        if not (by_position and rows and width == len(parent.headers)) or _moves_names(parent.headers, rows[0]):
-            return None
-        return rows, True
 
     if rows and _moves_names(headers, rows[0]):
         return None  # the header and the row below it contradict each other
@@ -127,34 +126,47 @@ def _rows_in_parent_order(
     return [_pick(row, order) + row[len(order) :] for row in rows], list(order) == list(range(len(order)))
 
 
-def _name_columns(table: TablePayload, offset: int = 0) -> None:
+def _name_columns(table: TablePayload) -> None:
     """Names the columns of a table without headers, as many as the cells of its first row."""
     if not table.headers and table.rows:
-        table.headers = [f"Col_{offset + position}" for position in range(1, len(table.rows[0]) + 1)]
+        table.headers = [f"Col_{position}" for position in range(1, len(table.rows[0]) + 1)]
 
 
-def _can_add_columns(parent: TablePayload, child: TablePayload) -> bool:
-    return not parent.rows or len(child.rows) <= len(parent.rows) + 1
+def _column_texts(rows: list[Row], column: int) -> list[str]:
+    """Cells of a column as compared between halves: no outer spaces, and a missing or null cell is empty."""
+    return [(row[column] or "").strip() if column < len(row) else "" for row in rows]
 
 
-def _add_columns(parent: TablePayload, child: TablePayload) -> None:
-    """Adds the columns of the other half of a wide table. Extra cells of both halves stay at the end."""
+def _add_columns(parent: TablePayload, child: TablePayload) -> set[int]:
+    """Adds the columns of the other half of a wide table, which must have the same number of rows.
+
+    A column with a name of the table is dropped if its values are the same. If not, it is added,
+    and the rows where the values differ are returned. Extra cells of both halves stay at the end.
+    """
     _name_columns(parent)
+    _name_columns(child)
     width = len(parent.headers)
-    _name_columns(child, offset=width)
-    added = [i for i, header in enumerate(child.headers) if header not in parent.headers]
-    if added:
-        parent.headers += [child.headers[i] for i in added]
-    else:
-        added = list(range(len(child.headers)))
-        parent.headers += [f"Col_Ext_{i + 1}" for i in added]
+    keys = _header_keys(parent.headers)
+    added: list[int] = []
+    differing: set[int] = set()
+    for column, (header, key) in enumerate(zip(child.headers, _header_keys(child.headers), strict=True)):
+        name = header
+        if header == f"Col_{column + 1}":
+            name = f"Col_{len(parent.headers) + 1}"  # the placeholder the model is asked for, not text of the page
+        elif not _is_inferred(header, column + 1) and key in keys:
+            values = _column_texts(child.rows, column)
+            same_name = [_column_texts(parent.rows, i) for i, other in enumerate(keys) if other == key]
+            if values in same_name:
+                continue
+            differing.update(i for i, (a, b) in enumerate(zip(same_name[0], values, strict=True)) if a != b)
+        added.append(column)
+        parent.headers.append(name)
 
-    rows = []
-    for index in range(max(len(parent.rows), len(child.rows))):
-        left = parent.rows[index] if index < len(parent.rows) else []
-        right = child.rows[index] if index < len(child.rows) else []
-        rows.append(_pad(left[:width], width) + _pick(right, added) + left[width:] + right[len(child.headers) :])
-    parent.rows = rows
+    parent.rows = [
+        _pad(left[:width], width) + _pick(right, added) + left[width:] + right[len(child.headers) :]
+        for left, right in zip(parent.rows, child.rows, strict=True)
+    ]
+    return differing
 
 
 @dataclass
@@ -165,6 +177,7 @@ class _Piece:
     page: int
     before: list[DocumentBlock]
     after: list[DocumentBlock]
+    uneven: bool = False  # a half that stays apart because it has another number of rows
 
     @property
     def is_marked(self) -> bool:
@@ -193,6 +206,7 @@ class _Joined:
     in_order: bool = True  # a piece without headers is known to have the columns of the table, in order
     ends_page: bool = False  # only footer notes follow it on that page
     document_values: set[tuple[str, tuple[str, ...]]] = field(default_factory=set)  # of the headers of that page
+    warnings: defaultdict[TableWarningCode, set[int]] = field(default_factory=lambda: defaultdict(set))  # rows
 
     def update(self, piece: _Piece) -> None:
         self.last_page = piece.page
@@ -208,6 +222,13 @@ class _TableJoiner:
         self.last: _Joined | None = None  # the table that received the previous piece
 
     def add(self, piece: _Piece, position: int) -> None:
+        table = piece.table
+        if (
+            table.rows
+            and _has_real_headers(table.headers)
+            and _header_keys(table.rows[0]) == _header_keys(table.headers)
+        ):
+            table.rows = table.rows[1:]  # repeated header
         raw_id = piece.table.split_metadata.table_id
         parent = self._join_marked(piece) if piece.is_marked else self._join_unmarked(piece)
         if parent is None:
@@ -233,6 +254,8 @@ class _TableJoiner:
         table = piece.table
         contradicts_itself = bool(table.rows) and _moves_names(table.headers, table.rows[0])
         joined = _Joined(table, in_order=not contradicts_itself)
+        if piece.uneven:
+            joined.warnings[TableWarningCode.UNEVEN_HALVES] = set()  # about the whole table
         self.tables.append(joined)
         return joined
 
@@ -294,30 +317,27 @@ class _TableJoiner:
         if self._join_rows(parent, piece, by_position=False):
             return parent
         headers = piece.table.headers
-        same_headers = _has_real_headers(headers) and _column_order(parent.table.headers, headers) is not None
         # The same headers are never new columns, even if the rows could not be added.
-        if same_headers or not _can_add_columns(parent.table, piece.table):
+        if _has_real_headers(headers) and _column_order(parent.table.headers, headers) is not None:
             return None
-        _add_columns(parent.table, piece.table)
+        if len(piece.table.rows) != len(parent.table.rows):
+            piece.uneven = True
+            return None
+        if differing := _add_columns(parent.table, piece.table):
+            parent.warnings[TableWarningCode.DIFFERENT_REPEATED_COLUMN].update(differing)
         parent.in_order = False  # a later piece without headers may not follow the new columns
         return parent
 
 
-def _make_rectangular(table: TablePayload) -> TableWarning | None:
-    """Gives every row the same width, adding a column for each extra cell."""
+def _make_rectangular(table: TablePayload) -> list[int]:
+    """Gives every row the same width, adding a column for each extra cell. Returns the rows that had them."""
     _name_columns(table)
     columns = len(table.headers)
     with_extra_cells = [index for index, row in enumerate(table.rows) if len(row) > columns]
     width = max([columns, *map(len, table.rows)])
     table.headers += [f"Col_{position}" for position in range(columns + 1, width + 1)]
     table.rows = [_pad(row, width) for row in table.rows]
-    if not with_extra_cells:
-        return None
-    return TableWarning(
-        code=TableWarningCode.EXTRA_CELLS,
-        table_id=table.split_metadata.table_id,
-        rows=with_extra_cells,
-    )
+    return with_extra_cells
 
 
 def join_tables(pages: list[PageExtraction]) -> tuple[list[TablePayload], list[TableWarning]]:
@@ -335,7 +355,14 @@ def join_tables(pages: list[PageExtraction]) -> tuple[list[TablePayload], list[T
             joiner.add(_Piece(table, page.page_number, blocks[:index], blocks[index + 1 :]), position)
         pieces += position
 
+    for joined in joiner.tables:
+        if with_extra_cells := _make_rectangular(joined.table):
+            joined.warnings[TableWarningCode.EXTRA_CELLS].update(with_extra_cells)
     tables = [joined.table for joined in joiner.tables]
-    warnings = [warning for table in tables if (warning := _make_rectangular(table))]
+    warnings = [
+        TableWarning(code=code, table_id=joined.table.split_metadata.table_id, rows=sorted(rows))
+        for joined in joiner.tables
+        for code, rows in joined.warnings.items()
+    ]
     logger.info("Joined %d table pieces into %d tables, with %d warnings", pieces, len(tables), len(warnings))
     return tables, warnings

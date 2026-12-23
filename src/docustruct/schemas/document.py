@@ -224,6 +224,10 @@ class TableWarningCode(StrEnum):
     """Why a table of the result needs a review."""
 
     EXTRA_CELLS = "extra_cells"
+    # A half of a wide table has another number of rows, so it stays as a separate table.
+    UNEVEN_HALVES = "uneven_halves"
+    # A column of both halves of a wide table has other values, so it appears twice.
+    DIFFERENT_REPEATED_COLUMN = "different_repeated_column"
 
 
 class TableWarning(BaseModel):
@@ -231,7 +235,9 @@ class TableWarning(BaseModel):
 
     code: TableWarningCode
     table_id: str = Field(description="table_id of the table in unified_tables.")
-    rows: list[int] = Field(description="Positions of the affected rows in that table, from 0.")
+    rows: list[int] = Field(
+        description="Positions of the affected rows in that table, from 0. Empty when it is about the whole table."
+    )
 
 
 class DocumentExtractionResult(BaseModel):

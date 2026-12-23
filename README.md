@@ -12,8 +12,8 @@ I built it for scanned documents that mix several things: for example, an offici
    - Rows with the same headers, in any order, are placed under their column names. Headers are compared by whole words, ignoring case and accents. Currency symbols, `%` and `#` count as words.
    - Rows without headers are added by position, only if the number of columns matches, the model saw that the table goes on and the part before them kept the same columns in the same order.
    - A table that the model did not mark is joined only if it has the same headers, continues right at the top of the next page and nothing suggests another table or document.
-   - If the table was too wide and the missing columns appear separately, they are added as new columns.
-   - If the continuation repeats the header as its first row, that row is dropped.
+   - If the table was too wide and the missing columns appear separately, they are added as new columns, only if both halves have the same number of rows. A column of both halves is kept once if its values are the same, and twice if not. Columns with a blank or numbered header are always added.
+   - A first row that repeats the headers is dropped.
    - Cells beyond the headers are kept in new columns (`Col_N`) and reported.
 
    When the match is not certain, the tables stay separate.
@@ -73,7 +73,7 @@ curl -F "file=@document.pdf" http://localhost:8000/api/v1/documents/process
 Inside `data`, the response has:
 
 - `unified_tables`: the tables, already joined.
-- `table_warnings`: tables to review. Each one has a `code` (`extra_cells`), a `table_id` and the affected `rows`, counted from 0.
+- `table_warnings`: tables to review. Each one has a `code` (`extra_cells`, `uneven_halves` or `different_repeated_column`), a `table_id` and the affected `rows`, counted from 0. `rows` is empty when the warning is about the whole table.
 - `extracted_credentials`: the identity documents found, without duplicates.
 - `extracted_signatures`: the signatures and stamps.
 - `global_metadata`: title, date, folio number and issuing entity of the document.
