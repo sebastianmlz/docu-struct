@@ -87,6 +87,26 @@ def test_sanitize_filename_missing_extension():
     assert sanitize_filename(None) == "document.pdf"
 
 
+@pytest.mark.parametrize("stem_length", [115, 116, 117, 250])
+@pytest.mark.parametrize("extension", [".pdf", ".PDF", ".PdF"])
+def test_sanitize_filename_preserves_pdf_extension(stem_length, extension):
+    stem = "a" * stem_length
+    assert sanitize_filename(stem + extension) == stem[:116] + extension
+
+
+def test_sanitize_filename_preserves_final_extension_at_cutoff():
+    stem = "a" * 116 + ".pdf"
+    assert sanitize_filename(stem + ".txt") == "a" * 116 + ".txt"
+    assert sanitize_filename(stem + "x") == "a" * 115 + ".pdfx"
+    assert sanitize_filename("a" * 150) == "a" * 120
+
+
+def test_sanitize_filename_oversized_extension_does_not_expose_pdf():
+    clean = sanitize_filename("a" * 116 + ".pdf." + "x" * 150)
+    assert 0 < len(clean) <= 120
+    assert not clean.lower().endswith(".pdf")
+
+
 def test_in_memory_rate_limiter_logic():
     limiter = InMemoryRateLimiter()
     test_ip = "192.0.2.45"
