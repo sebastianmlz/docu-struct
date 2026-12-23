@@ -107,7 +107,7 @@ src/docustruct/
   core/       configuration, cache, logs, metrics and security
   web/        web interface
 tests/
-docs/         technical manual (.docx, in Spanish)
+docs/         Git workflow
 ```
 
 ## Contributing
