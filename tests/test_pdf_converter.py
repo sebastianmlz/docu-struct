@@ -1,7 +1,10 @@
 """Unit tests for PDF rasterization and image utilities."""
 
+import contextlib
 import io
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pypdfium2 as pdfium
 import pytest
@@ -107,6 +110,36 @@ def test_convert_exceeds_max_pages_fails_fast():
         service.convert(pdf_bytes)
 
     assert "superando el límite máximo permitido de 5" in str(exc_info.value)
+
+
+def test_concurrent_conversions_never_overlap_inside_pdfium(monkeypatch):
+    """PDFium is not thread-safe, even with different documents."""
+    pdf_bytes = create_synthetic_pdf(num_pages=1)
+    real_len, real_close = pdfium.PdfDocument.__len__, pdfium.PdfDocument.close
+    open_documents: set[pdfium.PdfDocument] = set()
+    open_counts: list[int] = []
+    both_inside = threading.Barrier(2)
+
+    def tracked_len(document):
+        open_documents.add(document)
+        open_counts.append(len(open_documents))
+        # Without a lock both threads meet here. With it, the first one waits alone until the barrier breaks.
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both_inside.wait(timeout=1)
+        return real_len(document)
+
+    def tracked_close(document):
+        open_documents.discard(document)
+        real_close(document)
+
+    monkeypatch.setattr(pdfium.PdfDocument, "__len__", tracked_len)
+    monkeypatch.setattr(pdfium.PdfDocument, "close", tracked_close)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(PDFConverterService().convert, [pdf_bytes, pdf_bytes]))
+
+    assert [result.total_pages for result in results] == [1, 1]
+    assert open_counts == [1, 1]
 
 
 def test_convert_real_generated_sample_pdf():

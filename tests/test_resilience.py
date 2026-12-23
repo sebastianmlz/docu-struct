@@ -1,10 +1,12 @@
 """Unit tests for resilience, jitter retries, idempotent caching in /process, and graceful shutdown."""
 
 import asyncio
+import threading
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 
 from docustruct.core.cache import document_cache
 from docustruct.core.security import ConcurrencyGuard, ServerCapacityExceededError
@@ -120,3 +122,54 @@ async def test_vision_extractor_full_jitter_retry_on_429():
         assert mock_sleep.call_count == 1
         # Validar que se registró en la telemetría
         assert telemetry_registry.to_json()["model_retries"] == initial_retries + 1
+
+
+ONE_PAGE_DOCUMENT = RenderedDocument(
+    total_pages=1,
+    dpi=150,
+    pages=[RenderedPage(page_number=1, image_base64_uri="data:image/jpeg;base64,mock", width_px=800, height_px=600)],
+)
+PDF_UPLOAD = {"file": ("synthetic.pdf", b"%PDF-1.4 synthetic", "application/pdf")}
+
+
+async def test_health_answers_while_a_pdf_is_converted():
+    started, release = threading.Event(), threading.Event()
+    released_in_time = []
+
+    def blocked_convert(self, pdf_bytes):
+        started.set()
+        # The limit makes the test fail, and not hang, if the conversion blocks the event loop.
+        released_in_time.append(release.wait(timeout=5))
+        return ONE_PAGE_DOCUMENT
+
+    with (
+        patch("docustruct.services.pdf_converter.PDFConverterService.convert", blocked_convert),
+        patch("docustruct.services.vision_extractor.VisionExtractorService.aextract_page") as mock_extract,
+    ):
+        mock_extract.return_value = PageExtraction(page_number=1, blocks=[])
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as async_client:
+            upload = asyncio.create_task(async_client.post("/api/v1/documents/process", files=PDF_UPLOAD))
+            assert await asyncio.to_thread(started.wait, 5)
+            health = await async_client.get("/api/v1/health")
+            release.set()
+            response = await upload
+
+    # False means the health check had to wait until the conversion gave up.
+    assert released_in_time == [True]
+    assert health.status_code == 200
+    assert response.status_code == 200
+
+
+def test_document_over_the_time_limit_returns_504():
+    async def slow_model(*args, **kwargs):
+        await asyncio.sleep(5)
+
+    with (
+        patch("docustruct.core.config.settings.DOCUMENT_TIMEOUT_SECONDS", 0.1),
+        patch("docustruct.services.pdf_converter.PDFConverterService.convert", return_value=ONE_PAGE_DOCUMENT),
+        patch("docustruct.services.vision_extractor.VisionExtractorService.aextract_page", slow_model),
+    ):
+        response = client.post("/api/v1/documents/process", files=PDF_UPLOAD)
+
+    assert response.status_code == 504
+    assert "límite de seguridad" in response.json()["detail"]

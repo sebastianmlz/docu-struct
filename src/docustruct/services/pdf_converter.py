@@ -1,6 +1,7 @@
 """PDF to Image rasterization service utilizing pypdfium2."""
 
 import logging
+import threading
 
 import pypdfium2 as pdfium
 from pydantic import BaseModel, Field
@@ -9,6 +10,9 @@ from docustruct.core.config import settings
 from docustruct.utils.image_utils import pil_to_base64_data_uri
 
 logger = logging.getLogger("docustruct.pdf_converter")
+
+# PDFium is not thread-safe, not even with different documents: only one thread may use it at a time.
+_PDFIUM_LOCK = threading.Lock()
 
 
 class PDFProcessingError(Exception):
@@ -64,10 +68,12 @@ class PDFConverterService:
         self.render_scale = self.dpi / 72.0
 
     def convert(self, pdf_bytes: bytes) -> RenderedDocument:
-        """Rasteriza los bytes de un PDF a una colección de páginas en memoria.
+        """Renders the pages of a PDF to images in memory. It blocks, so async code must call it in a thread."""
+        with _PDFIUM_LOCK:
+            return self._convert(pdf_bytes)
 
-        Aplica validaciones tempranas (Fail-Fast) sobre integridad y longitud del documento.
-        """
+    def _convert(self, pdf_bytes: bytes) -> RenderedDocument:
+        """Checks the integrity and length of the document first, then renders it. Needs _PDFIUM_LOCK."""
         if not pdf_bytes or len(pdf_bytes) < 10:
             raise CorruptPDFError("El archivo recibido está vacío o contiene bytes insuficientes.")
 
@@ -75,12 +81,12 @@ class PDFConverterService:
         try:
             pdf_doc = pdfium.PdfDocument(pdf_bytes)
         except Exception as exc:
-            logger.error("Error crítico al instanciar PdfDocument: %s", exc)
+            logger.error("Could not open the PDF: %s", exc)
             raise CorruptPDFError(f"El archivo no es un PDF válido o está dañado: {exc}") from exc
 
         try:
             total_pages = len(pdf_doc)
-            logger.info("PDF abierto correctamente. Total de páginas detectadas: %d", total_pages)
+            logger.info("PDF opened. Pages: %d", total_pages)
 
             if total_pages == 0:
                 raise EmptyPDFError("El documento PDF no contiene ninguna página.")
@@ -103,7 +109,7 @@ class PDFConverterService:
                             f"({w_pts:.0f}x{h_pts:.0f} > {settings.MAX_PAGE_DIMENSION_POINTS} pts). Posible bomba de píxeles."
                         )
 
-                    # Rasterizar con la escala correspondiente al DPI
+                    # Render at the scale of the DPI.
                     rendered_image = page.render(scale=self.render_scale).to_pil()
                     base64_uri = pil_to_base64_data_uri(rendered_image)
 
@@ -116,7 +122,7 @@ class PDFConverterService:
                         )
                     )
                     logger.debug(
-                        "Página %d/%d rasterizada exitosamente (%dx%d px)",
+                        "Page %d/%d rendered (%dx%d px)",
                         page_index + 1,
                         total_pages,
                         rendered_image.width,

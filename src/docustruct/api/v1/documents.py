@@ -154,9 +154,9 @@ async def process_document(
 
     # 7. Pipeline de Ejecución con Control de Concurrencia (Anti-OOM) y Timeout Estricto
     async def _execute_analysis():
-        # A. Rasterización con pypdfium2 (Zero Disk I/O)
+        # A. Rendering with pypdfium2, in memory and in a thread so the event loop stays free.
         pdf_converter = PDFConverterService()
-        rendered_doc = pdf_converter.convert(pdf_bytes)
+        rendered_doc = await asyncio.to_thread(pdf_converter.convert, pdf_bytes)
 
         # B. Inferencia Multimodal: Extracción concurrente de páginas (Anti-Bottleneck)
         vision_service = VisionExtractorService()
