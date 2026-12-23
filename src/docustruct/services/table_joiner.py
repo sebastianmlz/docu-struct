@@ -229,12 +229,12 @@ class _TableJoiner:
             and _header_keys(table.rows[0]) == _header_keys(table.headers)
         ):
             table.rows = table.rows[1:]  # repeated header
-        raw_id = piece.table.split_metadata.table_id
+        raw_id = table.split_metadata.table_id
         parent = self._join_marked(piece) if piece.is_marked else self._join_unmarked(piece)
         if parent is None:
             parent = self._start_table(piece, position)
         else:
-            metadata = piece.table.split_metadata
+            metadata = table.split_metadata
             parent.table.split_metadata.has_subsequent_continuation = metadata.has_subsequent_continuation
         parent.ids.add(raw_id)
         parent.update(piece)
@@ -251,9 +251,10 @@ class _TableJoiner:
             metadata.table_id += f"_p{piece.page}_b{position}"
 
         # A first row that moves the names of the headers leaves unknown which columns these are.
+        # After an uneven half, it is unknown which half continues.
         table = piece.table
         contradicts_itself = bool(table.rows) and _moves_names(table.headers, table.rows[0])
-        joined = _Joined(table, in_order=not contradicts_itself)
+        joined = _Joined(table, in_order=not contradicts_itself and not piece.uneven)
         if piece.uneven:
             joined.warnings[TableWarningCode.UNEVEN_HALVES] = set()  # about the whole table
         self.tables.append(joined)

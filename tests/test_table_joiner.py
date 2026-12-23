@@ -757,6 +757,23 @@ def test_other_separate_tables_are_not_reported_as_uneven(pages):
     assert warnings_of(result) == []
 
 
+@pytest.mark.parametrize(
+    ("headers", "row", "after"),
+    [
+        (["Col_1", "Col_2"], ["3", "Eva"], [[["Quito", "17"]], [["3", "Eva"]]]),
+        (["City", "Zip"], ["Loja", "11"], [[["Quito", "17"], ["Loja", "11"]]]),
+    ],
+    ids=["no headers", "headers of the half"],
+)
+def test_after_an_uneven_half_only_headers_say_which_table_continues(headers, row, after):
+    people = [["1", "Ana"], ["2", "Luis"]]
+    first = page(1, table(["ID", "Name"], people), half(["City", "Zip"], [["Quito", "17"]]))
+
+    result = join(first, page(2, continuation(headers, [row], table_id="t3")))
+
+    assert rows_of(result) == [people, *after]
+
+
 PEOPLE = [["1", "Ana"], ["2", ""]]  # under "ID" and "Name"
 CITIES = [["1", "Ana", "Quito"], ["2", "", "Loja"]]
 
@@ -881,13 +898,13 @@ def test_different_column_is_reported_with_the_final_id_of_the_table():
 
 def test_different_columns_of_several_halves_are_reported_once():
     left = table(["ID"], [["1"], ["2"], ["3"]])
-    first = half(["ID", "A"], [["1", "a"], ["2", "b"], ["9", "c"]])
+    first = half(["ID", "A"], [["1", "a"], ["9", "b"], ["9", "c"]])
     second = half(["ID", "B"], [["8", "d"], ["2", "e"], ["7", "f"]], table_id="t3")
 
     result = join(page(1, left, first, second))
 
     assert result.unified_tables[0].headers == ["ID", "ID", "A", "ID", "B"]
-    assert warnings_of(result) == [warning("different_repeated_column", [0, 2])]
+    assert warnings_of(result) == [warning("different_repeated_column", [0, 1, 2])]
 
 
 def test_different_column_and_extra_cells_are_both_reported():
@@ -938,9 +955,9 @@ def test_no_value_is_lost_or_changes_row_when_halves_are_joined(seed):
 
 
 def test_half_goes_to_the_named_table_of_the_previous_page():
-    half = continuation(["City"], [["Quito"]], table_id="t3", split_type=HORIZONTAL, continuation_of_id="t1")
+    right = half(["City"], [["Quito"]], table_id="t3", continuation_of_id="t1")
 
-    result = join(page(1, table(["ID"], [["1"]]), table(["Zip"], [["17"]], table_id="t2")), page(2, half))
+    result = join(page(1, table(["ID"], [["1"]]), table(["Zip"], [["17"]], table_id="t2")), page(2, right))
 
     assert rows_of(result) == [[["1", "Quito"]], [["17"]]]
 
