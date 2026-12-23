@@ -272,5 +272,5 @@ class DocumentExtractionResult(BaseModel):
     )
     has_censored_content: bool = Field(
         default=False,
-        description="True if any block or table has crossed out data.",
+        description="True if a page contains or reports censored or crossed out data.",
     )

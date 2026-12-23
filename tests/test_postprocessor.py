@@ -553,3 +553,59 @@ def test_credential_is_a_duplicate_only_when_there_is_data_to_compare(first, sec
     result = DocumentPostprocessor().process("doc-cards", "cards.pdf", pages)
 
     assert result.extracted_credentials == cards[:expected_count]
+
+
+def _page(*blocks: dict, number: int = 1, notices: tuple[str, ...] = ()) -> PageExtraction:
+    ordered = [{"reading_order_index": index, **block} for index, block in enumerate(blocks, start=1)]
+    return PageExtraction.model_validate({"page_number": number, "blocks": ordered, "visual_anomalies": notices})
+
+
+def _paragraph(content: str, censored: bool = False) -> dict:
+    data = {"content": content, "contains_censored_content": censored}
+    return {"block_type": BlockType.TEXT_PARAGRAPH, "text_data": data}
+
+
+def _id_card(name: str, censored: bool = False) -> dict:
+    data = {"full_name": name, "is_censored": censored}
+    return {"block_type": BlockType.IDENTITY_CREDENTIAL, "credential_data": data}
+
+
+def _table(header: str, cell: str) -> dict:
+    data = {"headers": [header], "rows": [[cell]], "split_metadata": {"table_id": "t1"}}
+    return {"block_type": BlockType.TABLE, "table_data": data}
+
+
+_STAMP = {"block_type": BlockType.STAMP_SIGNATURE, "signature_data": {"stamp_text": f"Notaría {CENSORED_SENTINEL}"}}
+
+
+@pytest.mark.parametrize(
+    ("pages", "expected"),
+    [
+        pytest.param([_page(notices=("Tachadura con plumón",))], True, id="notice_without_blocks"),
+        pytest.param(
+            [_page(), _page(number=2, notices=("Baja resolución", "Zona bloqueada"))], True, id="notice_on_page_2"
+        ),
+        pytest.param([_page(notices=("Text CENSORED with a black bar",))], True, id="notice_in_capitals"),
+        pytest.param([_page(notices=("Barra de censura",))], True, id="notice_censura"),
+        pytest.param([_page(_paragraph(f"Monto: {CENSORED_SENTINEL}"))], True, id="marker_in_paragraph"),
+        pytest.param([_page(_id_card(CENSORED_SENTINEL))], True, id="marker_in_id_card"),
+        pytest.param([_page(_table(CENSORED_SENTINEL, "1"))], True, id="marker_in_table_header"),
+        pytest.param([_page(_table("Monto", CENSORED_SENTINEL))], True, id="marker_in_table_cell"),
+        pytest.param([_page(_STAMP)], True, id="marker_in_stamp"),
+        pytest.param([_page(_id_card("Pedro Soto", censored=True))], True, id="id_card_flag"),
+        pytest.param(
+            [_page(), _page(_paragraph("Uno"), _paragraph("Dos", censored=True), number=2)],
+            True,
+            id="paragraph_flag",
+        ),
+        pytest.param(
+            [_page(_paragraph("Uno"), _id_card("Pedro Soto"), _table("Monto", "1"), notices=("Baja resolución",))],
+            False,
+            id="no_redaction",
+        ),
+    ],
+)
+def test_document_is_censored_when_any_page_shows_it(pages, expected):
+    result = DocumentPostprocessor().process("doc-redacted", "redacted.pdf", pages)
+
+    assert result.has_censored_content is expected
