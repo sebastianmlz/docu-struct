@@ -177,10 +177,7 @@ class Settings(BaseSettings):
         default=15,
         ge=1,
         le=60,
-        description=(
-            "Seconds the shutdown hook of the application waits for running jobs. Uvicorn waits for open requests "
-            "before it calls the hook, and this does not limit that wait."
-        ),
+        description="Seconds Uvicorn waits for active requests to finish before cancelling them during shutdown.",
     )
 
     @property

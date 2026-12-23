@@ -84,7 +84,7 @@ source = ["docustruct"]
 type = "simple"
 
 [tool.poe.tasks]
-dev = { cmd = "uvicorn docustruct.main:app --reload --no-proxy-headers", help = "Run the service at http://localhost:8000 with reload" }
+dev = { cmd = "python -m docustruct.server --reload", help = "Run the service at http://localhost:8000 with reload" }
 lint = { cmd = "ruff check src tests", help = "Lint the code" }
 fmt = { sequence = [{ cmd = "ruff check --fix --exit-zero src tests" }, { cmd = "ruff format src tests" }], help = "Format and fix the code" }
 types = { cmd = "mypy", help = "Check the types" }
