@@ -9,13 +9,13 @@ import logging
 import re
 import threading
 import time
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
 
 from fastapi import Request
 
-from src.core.config import settings
-from src.core.telemetry import telemetry_registry
+from docustruct.core.config import settings
+from docustruct.core.telemetry import telemetry_registry
 
 logger = logging.getLogger("docustruct.core.security")
 
@@ -209,7 +209,9 @@ class ConcurrencyGuard:
         async with self._lock:
             self._active_count += 1
             telemetry_registry.set_active_concurrency(self._active_count)
-            logger.info("Ranura de procesamiento adquirida. Trabajos activos: %d/%d", self._active_count, self._max_slots)
+            logger.info(
+                "Ranura de procesamiento adquirida. Trabajos activos: %d/%d", self._active_count, self._max_slots
+            )
 
         try:
             yield
@@ -218,7 +220,9 @@ class ConcurrencyGuard:
             async with self._lock:
                 self._active_count = max(0, self._active_count - 1)
                 telemetry_registry.set_active_concurrency(self._active_count)
-                logger.info("Ranura de procesamiento liberada. Trabajos activos: %d/%d", self._active_count, self._max_slots)
+                logger.info(
+                    "Ranura de procesamiento liberada. Trabajos activos: %d/%d", self._active_count, self._max_slots
+                )
 
     async def drain(self, timeout_seconds: float = 15.0) -> bool:
         """Detiene la aceptación de nuevos trabajos y espera a que los trabajos en curso finalicen."""

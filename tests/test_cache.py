@@ -2,7 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 
-from src.core.cache import IdempotentDocumentCache
+from docustruct.core.cache import IdempotentDocumentCache
 
 
 def test_cache_insert_and_retrieve_hit():

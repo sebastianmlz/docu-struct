@@ -1,12 +1,12 @@
 """Schemas and data contracts module."""
 
-from src.schemas.api_response import (
+from docustruct.schemas.api_response import (
     ApiResponse,
     DocumentProcessResponse,
     ProcessingMetrics,
     ProcessingStatus,
 )
-from src.schemas.document import (
+from docustruct.schemas.document import (
     CENSORED_SENTINEL,
     BlockType,
     DocumentBlock,

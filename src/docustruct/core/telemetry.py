@@ -88,9 +88,7 @@ class InMemoryMetricsRegistry:
         """Genera un resumen en formato JSON para monitorización rápida."""
         with self._lock:
             uptime = time.time() - self._start_time
-            avg_duration = (
-                self._duration_sum / self._duration_count if self._duration_count > 0 else 0.0
-            )
+            avg_duration = self._duration_sum / self._duration_count if self._duration_count > 0 else 0.0
 
             requests_summary = [
                 {"method": m, "endpoint": ep, "status": sc, "count": count}
@@ -131,52 +129,60 @@ class InMemoryMetricsRegistry:
             lines.append(f"docustruct_uptime_seconds {uptime}")
 
             # Medidor de Concurrencia
-            lines.extend([
-                "# HELP docustruct_concurrency_active_jobs Currently running in-memory heavy extraction jobs.",
-                "# TYPE docustruct_concurrency_active_jobs gauge",
-                f"docustruct_concurrency_active_jobs {self._active_concurrency_jobs}",
-            ])
+            lines.extend(
+                [
+                    "# HELP docustruct_concurrency_active_jobs Currently running in-memory heavy extraction jobs.",
+                    "# TYPE docustruct_concurrency_active_jobs gauge",
+                    f"docustruct_concurrency_active_jobs {self._active_concurrency_jobs}",
+                ]
+            )
 
             # Contadores de Dominio
-            lines.extend([
-                "# HELP docustruct_documents_processed_total Total successfully processed PDF documents.",
-                "# TYPE docustruct_documents_processed_total counter",
-                f"docustruct_documents_processed_total {self._documents_processed}",
-                "# HELP docustruct_pages_rasterized_total Total PDF pages rasterized in memory.",
-                "# TYPE docustruct_pages_rasterized_total counter",
-                f"docustruct_pages_rasterized_total {self._pages_rasterized}",
-                "# HELP docustruct_cache_hits_total Total idempotent document cache hits.",
-                "# TYPE docustruct_cache_hits_total counter",
-                f"docustruct_cache_hits_total {self._cache_hits}",
-                "# HELP docustruct_cache_misses_total Total idempotent document cache misses.",
-                "# TYPE docustruct_cache_misses_total counter",
-                f"docustruct_cache_misses_total {self._cache_misses}",
-                "# HELP docustruct_ratelimit_rejections_total Total HTTP 429 rate limit rejections.",
-                "# TYPE docustruct_ratelimit_rejections_total counter",
-                f"docustruct_ratelimit_rejections_total {self._ratelimit_rejections}",
-                "# HELP docustruct_concurrency_rejections_total Total HTTP 503 backpressure concurrency rejections.",
-                "# TYPE docustruct_concurrency_rejections_total counter",
-                f"docustruct_concurrency_rejections_total {self._concurrency_rejections}",
-                "# HELP docustruct_model_retries_total Total retry attempts caused by transient upstream LLM failures.",
-                "# TYPE docustruct_model_retries_total counter",
-                f"docustruct_model_retries_total {self._model_retries}",
-            ])
+            lines.extend(
+                [
+                    "# HELP docustruct_documents_processed_total Total successfully processed PDF documents.",
+                    "# TYPE docustruct_documents_processed_total counter",
+                    f"docustruct_documents_processed_total {self._documents_processed}",
+                    "# HELP docustruct_pages_rasterized_total Total PDF pages rasterized in memory.",
+                    "# TYPE docustruct_pages_rasterized_total counter",
+                    f"docustruct_pages_rasterized_total {self._pages_rasterized}",
+                    "# HELP docustruct_cache_hits_total Total idempotent document cache hits.",
+                    "# TYPE docustruct_cache_hits_total counter",
+                    f"docustruct_cache_hits_total {self._cache_hits}",
+                    "# HELP docustruct_cache_misses_total Total idempotent document cache misses.",
+                    "# TYPE docustruct_cache_misses_total counter",
+                    f"docustruct_cache_misses_total {self._cache_misses}",
+                    "# HELP docustruct_ratelimit_rejections_total Total HTTP 429 rate limit rejections.",
+                    "# TYPE docustruct_ratelimit_rejections_total counter",
+                    f"docustruct_ratelimit_rejections_total {self._ratelimit_rejections}",
+                    "# HELP docustruct_concurrency_rejections_total Total HTTP 503 backpressure concurrency rejections.",
+                    "# TYPE docustruct_concurrency_rejections_total counter",
+                    f"docustruct_concurrency_rejections_total {self._concurrency_rejections}",
+                    "# HELP docustruct_model_retries_total Total retry attempts caused by transient upstream LLM failures.",
+                    "# TYPE docustruct_model_retries_total counter",
+                    f"docustruct_model_retries_total {self._model_retries}",
+                ]
+            )
 
             # Peticiones HTTP
-            lines.extend([
-                "# HELP docustruct_http_requests_total Total HTTP requests handled.",
-                "# TYPE docustruct_http_requests_total counter",
-            ])
+            lines.extend(
+                [
+                    "# HELP docustruct_http_requests_total Total HTTP requests handled.",
+                    "# TYPE docustruct_http_requests_total counter",
+                ]
+            )
             for (method, endpoint, status_code), count in sorted(self._http_requests.items()):
                 lines.append(
                     f'docustruct_http_requests_total{{method="{method}",endpoint="{endpoint}",status="{status_code}"}} {count}'
                 )
 
             # Histograma de Duración HTTP
-            lines.extend([
-                "# HELP docustruct_http_request_duration_seconds HTTP request latency distribution.",
-                "# TYPE docustruct_http_request_duration_seconds histogram",
-            ])
+            lines.extend(
+                [
+                    "# HELP docustruct_http_request_duration_seconds HTTP request latency distribution.",
+                    "# TYPE docustruct_http_request_duration_seconds histogram",
+                ]
+            )
             cumulative = 0
             for bucket in LATENCY_BUCKETS:
                 cumulative += self._duration_buckets[bucket]

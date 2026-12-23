@@ -8,8 +8,8 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
-from src.main import app
-from src.schemas.document import (
+from docustruct.main import app
+from docustruct.schemas.document import (
     BlockType,
     DocumentBlock,
     HeaderMetadataPayload,
@@ -76,7 +76,7 @@ def test_process_exceeds_max_pages_limit():
     """Valida el rechazo de documentos que superan el límite de páginas."""
     pdf_bytes = create_synthetic_pdf(num_pages=6)
 
-    with patch("src.core.config.settings.MAX_PAGES_PER_DOCUMENT", 5):
+    with patch("docustruct.core.config.settings.MAX_PAGES_PER_DOCUMENT", 5):
         response = client.post(
             "/api/v1/documents/process",
             files={"file": ("largo.pdf", pdf_bytes, "application/pdf")},
@@ -140,7 +140,7 @@ async def test_process_valid_pdf_end_to_end_mocked():
         ],
     )
 
-    with patch("src.services.vision_extractor.VisionExtractorService.aextract_page") as mock_extract:
+    with patch("docustruct.services.vision_extractor.VisionExtractorService.aextract_page") as mock_extract:
         mock_extract.side_effect = [mock_page_1, mock_page_2]
 
         response = client.post(
@@ -178,7 +178,7 @@ def test_process_empty_file_fails():
 
 def test_process_payload_too_large_fails():
     """Valida que un archivo que excede el límite de MB configurado retorne HTTP 413."""
-    with patch("src.core.config.settings.MAX_UPLOAD_SIZE_MB", 1):
+    with patch("docustruct.core.config.settings.MAX_UPLOAD_SIZE_MB", 1):
         huge_bytes = b"0" * (2 * 1024 * 1024)  # 2 MB cuando el límite simulado es 1 MB
         response = client.post(
             "/api/v1/documents/process",
@@ -191,13 +191,14 @@ def test_process_payload_too_large_fails():
 def test_process_missing_credentials_returns_503():
     """Valida que la falta de API Key durante la inferencia retorne HTTP 503 Service Unavailable."""
     pdf_bytes = create_synthetic_pdf(num_pages=1)
-    with patch("src.core.config.settings.OPENAI_API_KEY", SecretStr("")), \
-         patch("src.core.config.settings.GEMINI_API_KEY", SecretStr("")), \
-         patch("src.core.config.settings.GOOGLE_API_KEY", SecretStr("")):
+    with (
+        patch("docustruct.core.config.settings.OPENAI_API_KEY", SecretStr("")),
+        patch("docustruct.core.config.settings.GEMINI_API_KEY", SecretStr("")),
+        patch("docustruct.core.config.settings.GOOGLE_API_KEY", SecretStr("")),
+    ):
         response = client.post(
             "/api/v1/documents/process",
             files={"file": ("test.pdf", pdf_bytes, "application/pdf")},
         )
         assert response.status_code == 503
         assert "no está configurada" in response.json()["detail"]
-

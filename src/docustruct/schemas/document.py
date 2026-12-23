@@ -4,7 +4,7 @@ Designed to be strictly validated, serializable, and fully compatible with
 LangChain LCEL and OpenAI Structured Outputs (GPT-4o multimodal).
 """
 
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 CENSORED_SENTINEL = "[DATO_CENSURADO]"
 
 
-class BlockType(str, Enum):
+class BlockType(StrEnum):
     """Categoría semántica del bloque detectado visualmente."""
 
     HEADER_METADATA = "header_metadata"
@@ -23,7 +23,7 @@ class BlockType(str, Enum):
     FOOTER_NOTE = "footer_note"
 
 
-class TableSplitType(str, Enum):
+class TableSplitType(StrEnum):
     """Indica si una tabla es independiente o continúa otra estructura."""
 
     NONE = "none"
@@ -39,18 +39,14 @@ class TableSplitType(str, Enum):
 class HeaderMetadataPayload(BaseModel):
     """Encabezados oficiales, folios, membretes o metadatos de inicio de documento."""
 
-    document_title: str | None = Field(
-        default=None, description="Título oficial o asunto del documento."
-    )
+    document_title: str | None = Field(default=None, description="Título oficial o asunto del documento.")
     document_date: str | None = Field(
         default=None, description="Fecha consignada en el documento (formato original o ISO)."
     )
     folio_or_id: str | None = Field(
         default=None, description="Número de folio, expediente, referencia o identificador único."
     )
-    issuing_entity: str | None = Field(
-        default=None, description="Organización, ministerio, juzgado o empresa emisora."
-    )
+    issuing_entity: str | None = Field(default=None, description="Organización, ministerio, juzgado o empresa emisora.")
     additional_metadata: dict[str, Any] = Field(
         default_factory=dict, description="Pares clave-valor adicionales detectados en el encabezado."
     )
@@ -59,38 +55,24 @@ class HeaderMetadataPayload(BaseModel):
 class IdentityCredentialPayload(BaseModel):
     """Documento de identidad o carnet incrustado visualmente en la página."""
 
-    full_name: str | None = Field(
-        default=None, description="Nombre completo de la persona acreditada."
-    )
-    id_number: str | None = Field(
-        default=None, description="Número de RUN, DNI, Cédula o Pasaporte."
-    )
+    full_name: str | None = Field(default=None, description="Nombre completo de la persona acreditada.")
+    id_number: str | None = Field(default=None, description="Número de RUN, DNI, Cédula o Pasaporte.")
     credential_type: str | None = Field(
         default=None, description="Tipo de credencial (e.g., 'Cédula de Identidad', 'Licencia', 'Credencial')."
     )
-    nationality: str | None = Field(
-        default=None, description="Nacionalidad consignada."
-    )
-    issue_date: str | None = Field(
-        default=None, description="Fecha de emisión del carnet."
-    )
-    expiry_date: str | None = Field(
-        default=None, description="Fecha de vencimiento."
-    )
+    nationality: str | None = Field(default=None, description="Nacionalidad consignada.")
+    issue_date: str | None = Field(default=None, description="Fecha de emisión del carnet.")
+    expiry_date: str | None = Field(default=None, description="Fecha de vencimiento.")
     is_censored: bool = Field(
         default=False, description="Verdadero si el documento presenta tachaduras o partes tapadas."
     )
-    raw_ocr_text: str | None = Field(
-        default=None, description="Texto íntegro detectado en la credencial."
-    )
+    raw_ocr_text: str | None = Field(default=None, description="Texto íntegro detectado en la credencial.")
 
 
 class TableSplitMetadata(BaseModel):
     """Metadatos para resolver el caso borde de tablas partidas y continuadas."""
 
-    table_id: str = Field(
-        description="Identificador único de la tabla dentro del documento (e.g. 'table_1')."
-    )
+    table_id: str = Field(description="Identificador único de la tabla dentro del documento (e.g. 'table_1').")
     is_continuation: bool = Field(
         default=False,
         description="True si esta tabla es la continuación de una tabla de una página o bloque previo.",
@@ -112,9 +94,7 @@ class TableSplitMetadata(BaseModel):
 class TablePayload(BaseModel):
     """Estructura tabular extraída preservando alineación y detección de censura."""
 
-    caption: str | None = Field(
-        default=None, description="Título o descripción inmediata de la tabla."
-    )
+    caption: str | None = Field(default=None, description="Título o descripción inmediata de la tabla.")
     headers: list[str] = Field(
         default_factory=list,
         description="Lista de nombres de las columnas. Si no hay encabezados, usar nombres inferidos Col_1, Col_2.",
@@ -132,9 +112,7 @@ class TablePayload(BaseModel):
 
     @field_validator("rows")
     @classmethod
-    def normalize_censored_cells(
-        cls, rows: list[list[str | None]]
-    ) -> list[list[str | None]]:
+    def normalize_censored_cells(cls, rows: list[list[str | None]]) -> list[list[str | None]]:
         """Garantiza que variaciones comunes de texto censurado adopten el centinela estándar."""
         normalized: list[list[str | None]] = []
         censor_keywords = {"[censurado]", "[tachado]", "censored", "tachado", "bloqueado", "[redacted]"}
@@ -156,9 +134,7 @@ class TextParagraphPayload(BaseModel):
     heading: str | None = Field(
         default=None, description="Subtítulo o rótulo del párrafo si existe (e.g. 'PRIMERO:', 'Art. 4')."
     )
-    content: str = Field(
-        description="Texto completo del párrafo en su orden de lectura original."
-    )
+    content: str = Field(description="Texto completo del párrafo en su orden de lectura original.")
     contains_censored_content: bool = Field(
         default=False, description="True si alguna palabra o segmento está tachado con marcador o papel."
     )
@@ -167,21 +143,13 @@ class TextParagraphPayload(BaseModel):
 class StampSignaturePayload(BaseModel):
     """Bloque de autenticación: firmas manuscritas, digitales y timbres/sellos."""
 
-    signer_name: str | None = Field(
-        default=None, description="Nombre de la persona que firma (si es legible)."
-    )
+    signer_name: str | None = Field(default=None, description="Nombre de la persona que firma (si es legible).")
     signer_role_or_title: str | None = Field(
         default=None, description="Cargo, profesión o función del firmante (e.g. 'Notario Público', 'Gerente')."
     )
-    has_physical_signature: bool = Field(
-        default=False, description="True si se observa trazo manuscrito de firma."
-    )
-    has_stamp_or_seal: bool = Field(
-        default=False, description="True si existe un sello de tinta o relieve visible."
-    )
-    stamp_text: str | None = Field(
-        default=None, description="Texto transcrito del sello o timbre institucional."
-    )
+    has_physical_signature: bool = Field(default=False, description="True si se observa trazo manuscrito de firma.")
+    has_stamp_or_seal: bool = Field(default=False, description="True si existe un sello de tinta o relieve visible.")
+    stamp_text: str | None = Field(default=None, description="Texto transcrito del sello o timbre institucional.")
     is_digital_certificate: bool = Field(
         default=False, description="True si corresponde a un pie de firma electrónica avanzada / QR."
     )
@@ -191,9 +159,7 @@ class FooterNotePayload(BaseModel):
     """Notas al pie, folios inferiores o leyendas legales."""
 
     content: str = Field(description="Contenido de la nota al pie.")
-    page_number_indicator: str | None = Field(
-        default=None, description="Numeración detectada (e.g. 'Página 2 de 8')."
-    )
+    page_number_indicator: str | None = Field(default=None, description="Numeración detectada (e.g. 'Página 2 de 8').")
 
 
 # =====================================================================
@@ -234,9 +200,7 @@ class DocumentBlock(BaseModel):
 class PageExtraction(BaseModel):
     """Resultado estructurado de la extracción visual de una página individual."""
 
-    page_number: int = Field(
-        ge=1, description="Número ordinal de la página procesada dentro del documento PDF."
-    )
+    page_number: int = Field(ge=1, description="Número ordinal de la página procesada dentro del documento PDF.")
     blocks: list[DocumentBlock] = Field(
         default_factory=list,
         description="Lista de bloques visuales ordenados estrictamente por reading_order_index.",
@@ -259,15 +223,9 @@ class PageExtraction(BaseModel):
 class DocumentExtractionResult(BaseModel):
     """Resultado final estructurado y unificado del documento completo (1 a 10 páginas)."""
 
-    document_id: str = Field(
-        description="Identificador único asignado al proceso o hash del archivo."
-    )
-    filename: str = Field(
-        description="Nombre original del archivo PDF procesado."
-    )
-    total_pages: int = Field(
-        ge=1, description="Cantidad total de páginas procesadas."
-    )
+    document_id: str = Field(description="Identificador único asignado al proceso o hash del archivo.")
+    filename: str = Field(description="Nombre original del archivo PDF procesado.")
+    total_pages: int = Field(ge=1, description="Cantidad total de páginas procesadas.")
     global_metadata: HeaderMetadataPayload = Field(
         default_factory=HeaderMetadataPayload,
         description="Metadatos globales consolidados del documento.",

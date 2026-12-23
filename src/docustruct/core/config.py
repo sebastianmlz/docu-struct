@@ -1,6 +1,7 @@
 """Application configuration settings managed via Pydantic Settings."""
 
 from functools import lru_cache
+from importlib.metadata import version
 
 from dotenv import load_dotenv
 from pydantic import Field, SecretStr
@@ -14,12 +15,9 @@ class Settings(BaseSettings):
     """Global configuration settings following Twelve-Factor principles."""
 
     PROJECT_NAME: str = "DocuStruct - Heterogeneous Document Analyzer"
-    VERSION: str = "0.1.0"
+    VERSION: str = version("docustruct")
     DEBUG: bool = False
 
-    # Red y Enlace ASGI (0.0.0.0 requerido para contenedor Docker)
-    HOST: str = "0.0.0.0"  # nosec B104
-    PORT: int = 8000
     CORS_ORIGINS: str = Field(
         default="*",
         description="Orígenes permitidos para CORS (separados por coma o '*').",
@@ -168,10 +166,7 @@ class Settings(BaseSettings):
     @property
     def effective_gemini_key(self) -> str:
         """Obtiene la clave activa de Google Gemini."""
-        return (
-            self.GEMINI_API_KEY.get_secret_value().strip()
-            or self.GOOGLE_API_KEY.get_secret_value().strip()
-        )
+        return self.GEMINI_API_KEY.get_secret_value().strip() or self.GOOGLE_API_KEY.get_secret_value().strip()
 
     @property
     def effective_openai_key(self) -> str:

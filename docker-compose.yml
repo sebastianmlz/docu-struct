@@ -10,7 +10,7 @@ services:
     env_file:
       - .env
     environment:
-      - HOST=0.0.0.0
+      # Wins over a PORT in .env, so the service stays on the mapped port.
       - PORT=8000
     security_opt:
       - "no-new-privileges:true"
@@ -27,9 +27,3 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/api/v1/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 10s

@@ -12,7 +12,7 @@ import time
 from collections import OrderedDict
 from typing import Any
 
-from src.core.config import settings
+from docustruct.core.config import settings
 
 logger = logging.getLogger("docustruct.core.cache")
 
@@ -100,9 +100,7 @@ class IdempotentDocumentCache:
                 "misses": self._misses,
                 "evictions": self._evictions,
                 "hit_ratio": (
-                    round(self._hits / (self._hits + self._misses), 3)
-                    if (self._hits + self._misses) > 0
-                    else 0.0
+                    round(self._hits / (self._hits + self._misses), 3) if (self._hits + self._misses) > 0 else 0.0
                 ),
             }
 

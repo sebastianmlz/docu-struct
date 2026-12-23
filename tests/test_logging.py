@@ -5,14 +5,14 @@ import logging
 
 from fastapi.testclient import TestClient
 
-from src.core.logging import (
+from docustruct.core.logging import (
     RequestIdFilter,
     StructuredJSONFormatter,
     get_request_id,
     set_request_id,
     setup_logging,
 )
-from src.main import app
+from docustruct.main import app
 
 client = TestClient(app)
 
@@ -33,7 +33,7 @@ def test_request_id_context_and_filter():
         exc_info=None,
     )
     assert log_filter.filter(record) is True
-    assert record.request_id == "test-corr-uuid-456"
+    assert vars(record)["request_id"] == "test-corr-uuid-456"
 
 
 def test_structured_json_formatter():
@@ -70,6 +70,7 @@ def test_structured_json_formatter_with_exception():
         raise ValueError("Error forzado de prueba")
     except ValueError:
         import sys
+
         record = logging.LogRecord(
             name="docustruct.error",
             level=logging.ERROR,
@@ -128,7 +129,7 @@ def test_setup_logging_json_mode_and_console_mode():
     """Valida que setup_logging configure correctamente los handlers en modo JSON y texto."""
     from unittest.mock import patch
 
-    from src.core.config import settings
+    from docustruct.core.config import settings
 
     with patch.object(settings, "JSON_LOGS_ENABLED", True):
         setup_logging()
@@ -141,4 +142,3 @@ def test_setup_logging_json_mode_and_console_mode():
         root = logging.getLogger()
         assert len(root.handlers) == 1
         assert not isinstance(root.handlers[0].formatter, StructuredJSONFormatter)
-

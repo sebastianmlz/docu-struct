@@ -2,9 +2,9 @@
 
 from fastapi.testclient import TestClient
 
-from src.core.config import Settings
-from src.main import app
-from src.schemas.document import (
+from docustruct.core.config import Settings
+from docustruct.main import app
+from docustruct.schemas.document import (
     BlockType,
     DocumentBlock,
     IdentityCredentialPayload,
@@ -12,7 +12,7 @@ from src.schemas.document import (
     TablePayload,
     TableSplitMetadata,
 )
-from src.services.postprocessor import DocumentPostprocessor
+from docustruct.services.postprocessor import DocumentPostprocessor
 
 client = TestClient(app)
 
@@ -112,4 +112,7 @@ def test_empty_zero_byte_pdf_upload():
         files={"file": ("vacio.pdf", b"", "application/pdf")},
     )
     assert response.status_code == 400
-    assert "El archivo PDF est\xc3\xa1 vac\xc3\xado".encode().decode() in response.json()["detail"] or "vacío" in response.json()["detail"]
+    assert (
+        "El archivo PDF est\xc3\xa1 vac\xc3\xado".encode().decode() in response.json()["detail"]
+        or "vacío" in response.json()["detail"]
+    )

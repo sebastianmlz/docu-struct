@@ -23,7 +23,7 @@ Python, FastAPI, LangChain, Pydantic, pypdfium2, Docker and GitHub Actions.
 
 ## Running it locally
 
-You need Python 3.10 or later (or Docker) and an API key for Gemini (Google AI Studio) or OpenAI.
+You need [uv](https://docs.astral.sh/uv/) (or Docker) and an API key for Gemini (Google AI Studio) or OpenAI.
 
 Create a `.env` file in the root folder. For Gemini, this is enough:
 
@@ -33,15 +33,13 @@ GEMINI_API_KEY=your_key
 
 The default model is `gemini-3.8-flash`. To use another one, set `OPENAI_MODEL`, which has that name even when the model is from Gemini; the provider is chosen from the model name. To use OpenAI, set `OPENAI_API_KEY` and a `gpt-...` model. With `OPENAI_BASE_URL` you can also point to an OpenAI-compatible server, such as Ollama or vLLM.
 
-The limits (file size, pages, DPI, requests per minute, cache, etc.) can also be changed with environment variables. They are all in `src/core/config.py`.
+The limits (file size, pages, DPI, requests per minute, cache, etc.) can also be changed with environment variables. They are all in `src/docustruct/core/config.py`.
 
-With Python:
+With uv, which also installs Python 3.12 if you don't have it:
 
 ```bash
-python -m venv venv
-source venv/bin/activate        # on Windows: .\venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-uvicorn src.main:app --reload
+uv sync
+uv run poe dev
 ```
 
 With Docker:
@@ -88,22 +86,21 @@ The service accepts files from anyone, so:
 
 ## Tests and CI
 
-There are 87 tests, written with pytest.
+The tests are written with pytest.
 
 ```bash
-pytest --cov=src
-ruff check src/ tests/
-bandit -r src/ -ll
+uv run poe check      # lint, format check, types and tests
+uv run pytest --cov   # tests with coverage
 ```
 
-On every push or pull request to `main`, GitHub Actions runs Ruff, Bandit and the tests on Python 3.10 and 3.11. It also starts the Docker image and checks that `/api/v1/health` responds.
+On every push or pull request to `main`, GitHub Actions runs Ruff (lint and format check), mypy and the tests on Python 3.12. It also starts the Docker image and checks that `/api/v1/health` responds.
 
 When a `v*.*.*` tag is created, another workflow builds the image, scans it with Trivy and publishes it to GitHub Container Registry.
 
 ## Project layout
 
 ```text
-src/
+src/docustruct/
   api/        endpoints
   services/   PDF to images, extraction with the LLM and table joining
   schemas/    Pydantic models

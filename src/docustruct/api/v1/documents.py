@@ -7,9 +7,9 @@ import uuid
 
 from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile, status
 
-from src.core.cache import document_cache
-from src.core.config import settings
-from src.core.security import (
+from docustruct.core.cache import document_cache
+from docustruct.core.config import settings
+from docustruct.core.security import (
     InvalidPDFMagicBytesError,
     ServerCapacityExceededError,
     concurrency_guard,
@@ -18,21 +18,21 @@ from src.core.security import (
     sanitize_filename,
     validate_pdf_magic_bytes,
 )
-from src.core.telemetry import telemetry_registry
-from src.schemas.api_response import (
+from docustruct.core.telemetry import telemetry_registry
+from docustruct.schemas.api_response import (
     DocumentProcessResponse,
     ProcessingMetrics,
     ProcessingStatus,
 )
-from src.services.pdf_converter import (
+from docustruct.services.pdf_converter import (
     CorruptPDFError,
     EmptyPDFError,
     ExceededPageLimitError,
     PageDimensionExceededError,
     PDFConverterService,
 )
-from src.services.postprocessor import DocumentPostprocessor
-from src.services.vision_extractor import (
+from docustruct.services.postprocessor import DocumentPostprocessor
+from docustruct.services.vision_extractor import (
     ExtractionModelError,
     OpenAIConfigurationError,
     VisionExtractorService,
@@ -82,7 +82,9 @@ async def process_document(
 
     # 2. Sanitización Forense del Nombre de Archivo
     filename = sanitize_filename(file.filename)
-    logger.info("Solicitud autorizada para procesar archivo '%s' desde IP '%s' (ID: %s)", filename, client_ip, document_id)
+    logger.info(
+        "Solicitud autorizada para procesar archivo '%s' desde IP '%s' (ID: %s)", filename, client_ip, document_id
+    )
 
     # 3. Validación de Extensión
     if not filename.lower().endswith(".pdf"):
@@ -109,7 +111,7 @@ async def process_document(
 
     if len(pdf_bytes) > settings.max_upload_size_bytes:
         raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail=(
                 f"El archivo excede el tamaño máximo permitido de {settings.MAX_UPLOAD_SIZE_MB} MB "
                 f"(tamaño recibido: {len(pdf_bytes) / (1024 * 1024):.2f} MB)."
@@ -140,7 +142,9 @@ async def process_document(
         elapsed_time = time.perf_counter() - start_time
         result_copy = cached_response.model_copy(deep=True)
         result_copy.metrics.duration_seconds = round(elapsed_time, 4)
-        result_copy.message = f"Documento '{filename}' recuperado desde la caché idempotente (sin consumo de cuota LLM)."
+        result_copy.message = (
+            f"Documento '{filename}' recuperado desde la caché idempotente (sin consumo de cuota LLM)."
+        )
         telemetry_registry.record_document_processed(result_copy.metrics.total_pages_processed)
         logger.info("Respuesta servida desde caché idempotente para '%s' en %.4fs", filename, elapsed_time)
         return result_copy
@@ -174,9 +178,7 @@ async def process_document(
                     max_attempts=4,
                 )
 
-        raw_extractions = await asyncio.gather(
-            *[_extract_single_page(p) for p in rendered_doc.pages]
-        )
+        raw_extractions = await asyncio.gather(*[_extract_single_page(p) for p in rendered_doc.pages])
         page_extractions = sorted(raw_extractions, key=lambda p: p.page_number)
 
         # C. Postprocesamiento y Reconciliación Determinista
@@ -202,7 +204,7 @@ async def process_document(
             detail=str(exc),
             headers={"Retry-After": "5"},
         ) from exc
-    except (asyncio.TimeoutError, TimeoutError) as exc:
+    except TimeoutError as exc:
         logger.error("Tiempo límite excedido al procesar '%s' (%ds)", filename, settings.DOCUMENT_TIMEOUT_SECONDS)
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,

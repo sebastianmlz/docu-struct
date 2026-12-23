@@ -6,8 +6,8 @@ import pypdfium2 as pdfium
 import pytest
 from fastapi.testclient import TestClient
 
-from src.core.config import settings
-from src.core.security import (
+from docustruct.core.config import settings
+from docustruct.core.security import (
     InMemoryRateLimiter,
     InvalidPDFMagicBytesError,
     ServerCapacityExceededError,
@@ -15,8 +15,8 @@ from src.core.security import (
     sanitize_filename,
     validate_pdf_magic_bytes,
 )
-from src.main import app
-from src.services.pdf_converter import PageDimensionExceededError, PDFConverterService
+from docustruct.main import app
+from docustruct.services.pdf_converter import PageDimensionExceededError, PDFConverterService
 
 client = TestClient(app)
 
@@ -155,7 +155,8 @@ def test_process_endpoint_rate_limiting_enforced():
 async def test_concurrency_guard_saturation():
     """Valida que si se agotan las ranuras del semáforo se lance ServerCapacityExceededError."""
     # Crear un guardián temporal con 1 sola ranura
-    from src.core.security import ConcurrencyGuard
+    from docustruct.core.security import ConcurrencyGuard
+
     strict_guard = ConcurrencyGuard(max_slots=1)
 
     async with strict_guard.acquire_slot():

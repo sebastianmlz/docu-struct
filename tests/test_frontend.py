@@ -2,7 +2,7 @@
 
 from fastapi.testclient import TestClient
 
-from src.main import app
+from docustruct.main import app
 
 client = TestClient(app)
 
@@ -17,7 +17,8 @@ def test_home_page_serves_html():
 
 def test_home_page_contains_expected_model_and_reasoning_context():
     """Valida que el modelo activo y el contexto se inyecten en el template."""
-    from src.core.config import settings
+    from docustruct.core.config import settings
+
     response = client.get("/")
     assert response.status_code == 200
     assert settings.OPENAI_MODEL in response.text
@@ -38,7 +39,10 @@ def test_static_js_asset_is_served_and_secure():
     """Valida que el cliente JavaScript esté disponible y contenga funciones de escape XSS."""
     response = client.get("/static/js/app.js")
     assert response.status_code == 200
-    assert "application/javascript" in response.headers["content-type"] or "text/javascript" in response.headers["content-type"]
+    assert (
+        "application/javascript" in response.headers["content-type"]
+        or "text/javascript" in response.headers["content-type"]
+    )
     assert "escapeHtml" in response.text
     assert "DATO_CENSURADO" in response.text
     assert "handleFileSelection" in response.text

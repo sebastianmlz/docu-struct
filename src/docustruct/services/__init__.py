@@ -1,6 +1,6 @@
 """Services module entrypoint."""
 
-from src.services.pdf_converter import (
+from docustruct.services.pdf_converter import (
     CorruptPDFError,
     EmptyPDFError,
     ExceededPageLimitError,
@@ -9,8 +9,8 @@ from src.services.pdf_converter import (
     RenderedDocument,
     RenderedPage,
 )
-from src.services.postprocessor import DocumentPostprocessor
-from src.services.vision_extractor import (
+from docustruct.services.postprocessor import DocumentPostprocessor
+from docustruct.services.vision_extractor import (
     ExtractionModelError,
     OpenAIConfigurationError,
     PreviousPageContext,

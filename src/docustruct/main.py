@@ -10,12 +10,12 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from src.api.router import api_router
-from src.core.config import settings
-from src.core.logging import set_request_id, setup_logging
-from src.core.security import concurrency_guard
-from src.core.telemetry import telemetry_registry
-from src.web.router import web_router
+from docustruct.api.router import api_router
+from docustruct.core.config import settings
+from docustruct.core.logging import set_request_id, setup_logging
+from docustruct.core.security import concurrency_guard
+from docustruct.core.telemetry import telemetry_registry
+from docustruct.web.router import web_router
 
 logger = logging.getLogger("docustruct.main")
 
@@ -32,14 +32,22 @@ async def lifespan(app: FastAPI):
     logger.info("Modelo LLM Activo: %s", settings.OPENAI_MODEL)
     logger.info("Límites: Máx %d págs, %d MB", settings.MAX_PAGES_PER_DOCUMENT, settings.MAX_UPLOAD_SIZE_MB)
     logger.info("DPI de Renderizado: %d DPI", settings.PDF_RENDER_DPI)
-    logger.info("Caché Idempotente: %s (Max: %d docs, TTL: %ds)", settings.CACHE_ENABLED, settings.CACHE_MAX_ENTRIES, settings.CACHE_TTL_SECONDS)
+    logger.info(
+        "Caché Idempotente: %s (Max: %d docs, TTL: %ds)",
+        settings.CACHE_ENABLED,
+        settings.CACHE_MAX_ENTRIES,
+        settings.CACHE_TTL_SECONDS,
+    )
     logger.info("Métricas Prometheus: %s (/metrics)", settings.METRICS_ENABLED)
     if settings.is_gemini_configured:
         logger.info("API Key de Google Gemini: Configurada [OK]")
     if settings.is_openai_configured:
         logger.info("API Key de OpenAI: Configurada [OK]")
     if not settings.is_llm_configured:
-        logger.warning("No hay API Key configurada para el proveedor activo (%s)", settings.get_provider_for_model(settings.OPENAI_MODEL))
+        logger.warning(
+            "No hay API Key configurada para el proveedor activo (%s)",
+            settings.get_provider_for_model(settings.OPENAI_MODEL),
+        )
     logger.info("=========================================================")
 
     yield
@@ -160,14 +168,3 @@ async def prometheus_metrics():
 async def json_telemetry():
     """Retorna estado y estadísticas operacionales en formato JSON."""
     return telemetry_registry.to_json()
-
-
-if __name__ == "__main__":
-    import uvicorn
-
-    uvicorn.run(
-        "src.main.py:app",
-        host=settings.HOST,
-        port=settings.PORT,
-        reload=settings.DEBUG,
-    )

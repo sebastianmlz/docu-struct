@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 from fastapi.templating import Jinja2Templates
 
-from src.core.config import settings
+from docustruct.core.config import settings
 
 web_router = APIRouter(include_in_schema=False)
 
