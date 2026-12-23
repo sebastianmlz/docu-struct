@@ -6,7 +6,7 @@ import sys
 from contextvars import ContextVar
 from datetime import datetime, timezone
 
-from src.core.config import settings
+from docustruct.core.config import settings
 
 request_id_ctx: ContextVar[str] = ContextVar("request_id", default="-")
 

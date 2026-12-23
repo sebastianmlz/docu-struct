@@ -14,8 +14,8 @@ from typing import AsyncIterator
 
 from fastapi import Request
 
-from src.core.config import settings
-from src.core.telemetry import telemetry_registry
+from docustruct.core.config import settings
+from docustruct.core.telemetry import telemetry_registry
 
 logger = logging.getLogger("docustruct.core.security")
 

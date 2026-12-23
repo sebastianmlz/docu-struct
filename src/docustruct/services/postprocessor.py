@@ -9,7 +9,7 @@ import logging
 import re
 import unicodedata
 
-from src.schemas.document import (
+from docustruct.schemas.document import (
     CENSORED_SENTINEL,
     BlockType,
     DocumentExtractionResult,

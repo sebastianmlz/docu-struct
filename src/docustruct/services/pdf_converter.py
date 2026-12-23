@@ -5,8 +5,8 @@ import logging
 import pypdfium2 as pdfium
 from pydantic import BaseModel, Field
 
-from src.core.config import settings
-from src.utils.image_utils import pil_to_base64_data_uri
+from docustruct.core.config import settings
+from docustruct.utils.image_utils import pil_to_base64_data_uri
 
 logger = logging.getLogger("docustruct.pdf_converter")
 

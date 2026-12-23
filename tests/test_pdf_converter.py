@@ -7,12 +7,12 @@ import pypdfium2 as pdfium
 import pytest
 from PIL import Image
 
-from src.services.pdf_converter import (
+from docustruct.services.pdf_converter import (
     CorruptPDFError,
     ExceededPageLimitError,
     PDFConverterService,
 )
-from src.utils.image_utils import (
+from docustruct.utils.image_utils import (
     base64_data_uri_to_pil,
     optimize_image_for_vision,
     pil_to_base64_data_uri,

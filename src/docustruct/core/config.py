@@ -1,6 +1,7 @@
 """Application configuration settings managed via Pydantic Settings."""
 
 from functools import lru_cache
+from importlib.metadata import version
 
 from dotenv import load_dotenv
 from pydantic import Field, SecretStr
@@ -14,7 +15,7 @@ class Settings(BaseSettings):
     """Global configuration settings following Twelve-Factor principles."""
 
     PROJECT_NAME: str = "DocuStruct - Heterogeneous Document Analyzer"
-    VERSION: str = "0.1.0"
+    VERSION: str = version("docustruct")
     DEBUG: bool = False
 
     # Red y Enlace ASGI (0.0.0.0 requerido para contenedor Docker)

@@ -6,13 +6,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from src.core.cache import document_cache
-from src.core.security import ConcurrencyGuard, ServerCapacityExceededError
-from src.core.telemetry import telemetry_registry
-from src.main import app
-from src.schemas.document import PageExtraction
-from src.services.pdf_converter import RenderedDocument, RenderedPage
-from src.services.vision_extractor import VisionExtractorService
+from docustruct.core.cache import document_cache
+from docustruct.core.security import ConcurrencyGuard, ServerCapacityExceededError
+from docustruct.core.telemetry import telemetry_registry
+from docustruct.main import app
+from docustruct.schemas.document import PageExtraction
+from docustruct.services.pdf_converter import RenderedDocument, RenderedPage
+from docustruct.services.vision_extractor import VisionExtractorService
 
 client = TestClient(app)
 
@@ -59,8 +59,8 @@ def test_idempotent_cache_hit_on_process_endpoint():
     )
 
     with (
-        patch("src.services.pdf_converter.PDFConverterService.convert", return_value=mock_rendered_doc),
-        patch("src.services.vision_extractor.VisionExtractorService.aextract_page", new_callable=AsyncMock) as mock_extract,
+        patch("docustruct.services.pdf_converter.PDFConverterService.convert", return_value=mock_rendered_doc),
+        patch("docustruct.services.vision_extractor.VisionExtractorService.aextract_page", new_callable=AsyncMock) as mock_extract,
     ):
         mock_extract.return_value = mock_page_extraction
 

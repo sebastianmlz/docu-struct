@@ -2,7 +2,7 @@
 
 from fastapi.testclient import TestClient
 
-from src.main import app
+from docustruct.main import app
 
 client = TestClient(app)
 
@@ -17,7 +17,7 @@ def test_home_page_serves_html():
 
 def test_home_page_contains_expected_model_and_reasoning_context():
     """Valida que el modelo activo y el contexto se inyecten en el template."""
-    from src.core.config import settings
+    from docustruct.core.config import settings
     response = client.get("/")
     assert response.status_code == 200
     assert settings.OPENAI_MODEL in response.text

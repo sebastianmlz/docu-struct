@@ -6,7 +6,7 @@ from typing import Generic, TypeVar
 
 from pydantic import BaseModel, Field
 
-from src.schemas.document import DocumentExtractionResult
+from docustruct.schemas.document import DocumentExtractionResult
 
 T = TypeVar("T")
 

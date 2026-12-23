@@ -7,9 +7,9 @@ import uuid
 
 from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile, status
 
-from src.core.cache import document_cache
-from src.core.config import settings
-from src.core.security import (
+from docustruct.core.cache import document_cache
+from docustruct.core.config import settings
+from docustruct.core.security import (
     InvalidPDFMagicBytesError,
     ServerCapacityExceededError,
     concurrency_guard,
@@ -18,21 +18,21 @@ from src.core.security import (
     sanitize_filename,
     validate_pdf_magic_bytes,
 )
-from src.core.telemetry import telemetry_registry
-from src.schemas.api_response import (
+from docustruct.core.telemetry import telemetry_registry
+from docustruct.schemas.api_response import (
     DocumentProcessResponse,
     ProcessingMetrics,
     ProcessingStatus,
 )
-from src.services.pdf_converter import (
+from docustruct.services.pdf_converter import (
     CorruptPDFError,
     EmptyPDFError,
     ExceededPageLimitError,
     PageDimensionExceededError,
     PDFConverterService,
 )
-from src.services.postprocessor import DocumentPostprocessor
-from src.services.vision_extractor import (
+from docustruct.services.postprocessor import DocumentPostprocessor
+from docustruct.services.vision_extractor import (
     ExtractionModelError,
     OpenAIConfigurationError,
     VisionExtractorService,
@@ -109,7 +109,7 @@ async def process_document(
 
     if len(pdf_bytes) > settings.max_upload_size_bytes:
         raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail=(
                 f"El archivo excede el tamaño máximo permitido de {settings.MAX_UPLOAD_SIZE_MB} MB "
                 f"(tamaño recibido: {len(pdf_bytes) / (1024 * 1024):.2f} MB)."

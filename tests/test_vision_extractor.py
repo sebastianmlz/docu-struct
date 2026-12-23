@@ -6,8 +6,8 @@ import pytest
 from langchain_core.runnables import RunnableLambda
 from pydantic import SecretStr
 
-from src.core.config import Settings
-from src.schemas.document import (
+from docustruct.core.config import Settings
+from docustruct.schemas.document import (
     CENSORED_SENTINEL,
     BlockType,
     DocumentBlock,
@@ -18,7 +18,7 @@ from src.schemas.document import (
     TableSplitMetadata,
     TextParagraphPayload,
 )
-from src.services.vision_extractor import (
+from docustruct.services.vision_extractor import (
     SYSTEM_INSTRUCTION_PROMPT,
     ExtractionModelError,
     OpenAIConfigurationError,
@@ -41,7 +41,7 @@ def test_missing_api_key_raises_configuration_error():
     )
     service = VisionExtractorService(model_name="gpt-4o")
 
-    with patch("src.services.vision_extractor.settings", empty_settings):
+    with patch("docustruct.services.vision_extractor.settings", empty_settings):
         with pytest.raises(OpenAIConfigurationError) as exc_info:
             service._get_llm()
         assert "OPENAI_API_KEY no está configurada" in str(exc_info.value)
@@ -57,7 +57,7 @@ def test_get_llm_configures_reasoning_effort_for_gpt5():
     )
     service = VisionExtractorService(model_name="gpt-5.6-terra")
 
-    with patch("src.services.vision_extractor.settings", settings_gpt5):
+    with patch("docustruct.services.vision_extractor.settings", settings_gpt5):
         llm = service._get_llm()
         assert llm.model_name == "gpt-5.6-terra"
         assert getattr(llm, "reasoning_effort", None) == "medium"
@@ -72,7 +72,7 @@ def test_get_llm_configures_temperature_for_gpt4o():
     )
     service = VisionExtractorService(model_name="gpt-4o", temperature=0.0)
 
-    with patch("src.services.vision_extractor.settings", settings_gpt4):
+    with patch("docustruct.services.vision_extractor.settings", settings_gpt4):
         llm = service._get_llm()
         assert llm.model_name == "gpt-4o"
         assert llm.temperature == 0.0
@@ -89,7 +89,7 @@ def test_get_llm_configures_gemini():
     )
     service = VisionExtractorService(model_name="gemini-3.8-flash")
 
-    with patch("src.services.vision_extractor.settings", settings_gemini):
+    with patch("docustruct.services.vision_extractor.settings", settings_gemini):
         llm = service._get_llm()
         assert isinstance(llm, ChatGoogleGenerativeAI)
         assert llm.model == "gemini-3.8-flash"

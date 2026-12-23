@@ -2,9 +2,9 @@
 
 from fastapi.testclient import TestClient
 
-from src.core.config import Settings
-from src.main import app
-from src.schemas.document import (
+from docustruct.core.config import Settings
+from docustruct.main import app
+from docustruct.schemas.document import (
     BlockType,
     DocumentBlock,
     IdentityCredentialPayload,
@@ -12,7 +12,7 @@ from src.schemas.document import (
     TablePayload,
     TableSplitMetadata,
 )
-from src.services.postprocessor import DocumentPostprocessor
+from docustruct.services.postprocessor import DocumentPostprocessor
 
 client = TestClient(app)
 

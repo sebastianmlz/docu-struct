@@ -12,7 +12,7 @@ import time
 from collections import OrderedDict
 from typing import Any
 
-from src.core.config import settings
+from docustruct.core.config import settings
 
 logger = logging.getLogger("docustruct.core.cache")
 

@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.core.config import Settings
+from docustruct.core.config import Settings
 
 
 @pytest.fixture
@@ -20,8 +20,8 @@ def test_settings() -> Settings:
 @pytest.fixture(autouse=True)
 def reset_in_memory_state():
     """Limpia el estado en memoria de rate limiter y caché entre cada test para evitar interferencias."""
-    from src.core.cache import document_cache
-    from src.core.security import rate_limiter
+    from docustruct.core.cache import document_cache
+    from docustruct.core.security import rate_limiter
 
     with rate_limiter._lock:
         rate_limiter._requests.clear()

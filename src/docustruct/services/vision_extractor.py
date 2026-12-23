@@ -16,9 +16,9 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
 
-from src.core.config import settings
-from src.core.telemetry import telemetry_registry
-from src.schemas.document import (
+from docustruct.core.config import settings
+from docustruct.core.telemetry import telemetry_registry
+from docustruct.schemas.document import (
     CENSORED_SENTINEL,
     PageExtraction,
     TablePayload,

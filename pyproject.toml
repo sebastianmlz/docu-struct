@@ -1,6 +1,44 @@
+[project]
+name = "docustruct"
+version = "0.1.0"
+description = "FastAPI service that reads PDFs and returns their content as JSON."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.168.4",
+    "jinja2>=3.1.6",
+    "langchain-core>=1.9.6",
+    "langchain-google-genai>=4.6.1",
+    "langchain-openai>=1.8.11",
+    "pillow>=13.0.0",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "pypdfium2>=5.16.0",
+    "python-dotenv>=1.2.4",
+    # FastAPI needs it to read file uploads.
+    "python-multipart>=0.0.37",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "bandit>=1.9.4",
+    "httpx>=0.29.0",
+    "poethepoet>=0.49.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.8",
+]
+
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "SIM"]
@@ -11,10 +49,18 @@ ignore = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-python_files = ["test_*.py"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.coverage.run]
-source = ["src"]
-omit = ["tests/*", "venv/*"]
+source = ["docustruct"]
+
+# Tasks run in the environment of `uv run`. By default poe would pick an old `venv` folder over `.venv`.
+[tool.poe.executor]
+type = "simple"
+
+[tool.poe.tasks]
+dev = { cmd = "uvicorn docustruct.main:app --reload", help = "Run the service at http://localhost:8000 with reload" }
+lint = { cmd = "ruff check src tests", help = "Lint the code" }
+test = { cmd = "pytest", help = "Run the tests" }
+check = { sequence = [{ ref = "lint" }, { cmd = "bandit -r src -ll" }, { ref = "test" }], help = "Lint, security scan and tests" }

@@ -2,12 +2,12 @@
 
 import json
 
-from src.schemas.api_response import (
+from docustruct.schemas.api_response import (
     DocumentProcessResponse,
     ProcessingMetrics,
     ProcessingStatus,
 )
-from src.schemas.document import (
+from docustruct.schemas.document import (
     CENSORED_SENTINEL,
     BlockType,
     DocumentBlock,

@@ -10,12 +10,12 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from src.api.router import api_router
-from src.core.config import settings
-from src.core.logging import set_request_id, setup_logging
-from src.core.security import concurrency_guard
-from src.core.telemetry import telemetry_registry
-from src.web.router import web_router
+from docustruct.api.router import api_router
+from docustruct.core.config import settings
+from docustruct.core.logging import set_request_id, setup_logging
+from docustruct.core.security import concurrency_guard
+from docustruct.core.telemetry import telemetry_registry
+from docustruct.web.router import web_router
 
 logger = logging.getLogger("docustruct.main")
 
@@ -160,14 +160,3 @@ async def prometheus_metrics():
 async def json_telemetry():
     """Retorna estado y estadísticas operacionales en formato JSON."""
     return telemetry_registry.to_json()
-
-
-if __name__ == "__main__":
-    import uvicorn
-
-    uvicorn.run(
-        "src.main.py:app",
-        host=settings.HOST,
-        port=settings.PORT,
-        reload=settings.DEBUG,
-    )

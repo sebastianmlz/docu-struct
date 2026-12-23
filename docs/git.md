@@ -52,6 +52,6 @@ git switch main && git pull --ff-only && git fetch --prune && git branch -d <bra
 Versions follow [SemVer](https://semver.org/).
 
 1. Create a `release/x.y.z` branch.
-2. Set the version in `src/core/config.py` and in the `Dockerfile` label, and add the changes to `CHANGELOG.md`.
+2. Set the version in `pyproject.toml`, run `uv lock` to update `uv.lock`, and add the changes to `CHANGELOG.md`.
 3. Merge it through a pull request.
 4. Tag the merge commit on `main` as `vx.y.z` and push the tag. The CD workflow builds the image, scans it with Trivy and publishes it to GitHub Container Registry.

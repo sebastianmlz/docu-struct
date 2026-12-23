@@ -2,8 +2,8 @@
 
 from fastapi import APIRouter
 
-from src.api.v1.documents import router as documents_router
-from src.core.config import settings
+from docustruct.api.v1.documents import router as documents_router
+from docustruct.core.config import settings
 
 api_router = APIRouter(prefix="/api/v1")
 

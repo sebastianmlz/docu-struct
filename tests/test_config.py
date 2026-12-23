@@ -1,6 +1,6 @@
 """Smoke tests for settings and environment configuration."""
 
-from src.core.config import Settings
+from docustruct.core.config import Settings
 
 
 def test_default_settings_loaded():

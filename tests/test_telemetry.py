@@ -2,8 +2,8 @@
 
 from fastapi.testclient import TestClient
 
-from src.core.telemetry import InMemoryMetricsRegistry
-from src.main import app
+from docustruct.core.telemetry import InMemoryMetricsRegistry
+from docustruct.main import app
 
 client = TestClient(app)
 

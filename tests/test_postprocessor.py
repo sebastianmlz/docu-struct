@@ -1,6 +1,6 @@
 """Unit tests for DocumentPostprocessor tabular reconciliation and entity consolidation."""
 
-from src.schemas.document import (
+from docustruct.schemas.document import (
     CENSORED_SENTINEL,
     BlockType,
     DocumentBlock,
@@ -12,7 +12,7 @@ from src.schemas.document import (
     TableSplitMetadata,
     TableSplitType,
 )
-from src.services.postprocessor import DocumentPostprocessor
+from docustruct.services.postprocessor import DocumentPostprocessor
 
 
 def test_vertical_table_stitching_multi_page():

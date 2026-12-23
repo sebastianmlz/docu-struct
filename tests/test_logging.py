@@ -5,14 +5,14 @@ import logging
 
 from fastapi.testclient import TestClient
 
-from src.core.logging import (
+from docustruct.core.logging import (
     RequestIdFilter,
     StructuredJSONFormatter,
     get_request_id,
     set_request_id,
     setup_logging,
 )
-from src.main import app
+from docustruct.main import app
 
 client = TestClient(app)
 
@@ -128,7 +128,7 @@ def test_setup_logging_json_mode_and_console_mode():
     """Valida que setup_logging configure correctamente los handlers en modo JSON y texto."""
     from unittest.mock import patch
 
-    from src.core.config import settings
+    from docustruct.core.config import settings
 
     with patch.object(settings, "JSON_LOGS_ENABLED", True):
         setup_logging()
