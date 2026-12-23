@@ -7,7 +7,7 @@ I built it for scanned documents that mix several things: for example, an offici
 ## How it works
 
 1. **PDF to images.** Each page is converted to an image at 150 DPI with `pypdfium2`, in memory, without writing files to disk.
-2. **Extraction.** Each page is sent to a multimodal model (Gemini or OpenAI) through LangChain. The model returns the blocks on the page, and the response is validated with Pydantic models. Each page gets up to 4 attempts. Only rate limits, timeouts, network errors and server errors are retried.
+2. **Extraction.** Each page is sent to a multimodal model (Gemini or OpenAI) through LangChain. The model returns the blocks on the page, and the response is validated with Pydantic models. Each page gets up to 4 attempts. Only rate limits, timeouts, network errors and server errors are retried. An answer that the model did not finish is an error and is never returned as a page.
 3. **Joining tables.** A Python step, without the LLM, joins the tables that were split across pages or blocks:
    - Rows with the same headers, in any order, are placed under their column names. Headers are compared by whole words, ignoring case and accents. Currency symbols, `%` and `#` count as words.
    - Rows without headers are added by position, only if the number of columns matches, the model saw that the table goes on and the part before them kept the same columns in the same order.

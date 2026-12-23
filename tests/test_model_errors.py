@@ -47,10 +47,49 @@ VALID_OUTPUT = json.dumps(
 INVALID_OUTPUT = json.dumps({"page_number": MARK, "blocks": []})
 # Some OpenAI-compatible servers answer with a list of parts, where a text is expected.
 CONTENT_AS_PARTS = [{"type": "text", "text": MARK}]
+# The reason of each provider for an answer that the model finished.
+STOP = {"google": "STOP", "openai": "stop"}
+FIVE_BLOCKS = json.dumps(
+    {
+        "page_number": 1,
+        "blocks": [
+            {
+                "reading_order_index": index,
+                "block_type": "text_paragraph",
+                "text_data": {"content": f"{MARK} paragraph {index}"},
+            }
+            for index in range(1, 6)
+        ],
+    }
+)
+# Cut inside the text of the third block. A parser that repairs JSON reads 3 blocks from it.
+CUT_ANSWER = FIVE_BLOCKS[: FIVE_BLOCKS.index("paragraph 3")]
+NOT_STOP = [
+    ("google", "MAX_TOKENS"),
+    ("google", "RECITATION"),
+    ("google", "OTHER"),
+    ("google", "SAFETY"),
+    ("google", None),
+    ("openai", "length"),
+    ("openai", "content_filter"),
+    ("openai", None),
+]
+UNFINISHED_CASES = [
+    pytest.param(name, reason, answer, id=f"{name}-{reason}-{case}")
+    for case, answer, reasons in [
+        ("cut", CUT_ANSWER, [*STOP.items(), *NOT_STOP]),
+        # Complete JSON is not enough: the model has to say that it finished.
+        ("complete", FIVE_BLOCKS, NOT_STOP),
+    ]
+    for name, reason in reasons
+]
 
 
 class FakeProvider(ThreadingHTTPServer):
-    """Answers every request with `reply`: an HTTP status, a message content, "close" or "silent"."""
+    """Answers every request with `reply`: an HTTP status, a message content, "close" or "silent".
+
+    A message content comes with the finish reason of the provider that is asked. None leaves it out.
+    """
 
     daemon_threads = True
 
@@ -58,6 +97,7 @@ class FakeProvider(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), FakeProviderHandler)
         self.reply: int | str | list[dict[str, str]] = 500
         self.headers: dict[str, str] = {}
+        self.finish_reasons: dict[str, str | None] = dict(STOP)
         self.requests = 0
         self.stopped = threading.Event()
 
@@ -87,10 +127,13 @@ class FakeProviderHandler(BaseHTTPRequestHandler):
             status, body = reply, {"error": {"code": reply, "message": f"Provider error: {MARK}"}}
         elif self.path.endswith("/chat/completions"):
             message = {"role": "assistant", "content": reply}
-            status, body = 200, {"choices": [{"index": 0, "finish_reason": "stop", "message": message}]}
+            choice = {"index": 0, "finish_reason": self.server.finish_reasons["openai"], "message": message}
+            status, body = 200, {"choices": [choice]}
         else:
-            content = {"role": "model", "parts": [{"text": reply}]}
-            status, body = 200, {"candidates": [{"content": content, "finishReason": "STOP"}]}
+            candidate: dict[str, object] = {"content": {"role": "model", "parts": [{"text": reply}]}}
+            if (reason := self.server.finish_reasons["google"]) is not None:
+                candidate["finishReason"] = reason
+            status, body = 200, {"candidates": [candidate]}
 
         payload = json.dumps(body).encode()
         self.send_response(status)
@@ -140,13 +183,17 @@ def sleep(monkeypatch):
     return mock
 
 
-async def extract_with_real_client(monkeypatch, name, client_timeout=30, max_attempts=4):
+def service_with_real_client(monkeypatch, name, client_timeout=30):
     # The client is the one the service builds. Only its time limit changes.
     monkeypatch.setattr(settings, "DOCUMENT_TIMEOUT_SECONDS", client_timeout)
     llm = VisionExtractorService(model_name=MODELS[name])._get_llm()
     if name == "google":
         llm.timeout = client_timeout
-    service = VisionExtractorService(model_name=MODELS[name], llm_instance=llm)
+    return VisionExtractorService(model_name=MODELS[name], llm_instance=llm)
+
+
+async def extract_with_real_client(monkeypatch, name, client_timeout=30, max_attempts=4):
+    service = service_with_real_client(monkeypatch, name, client_timeout)
     with pytest.raises(ExtractionModelError) as error:
         await service.aextract_page("data:image/jpeg;base64,dGVzdA==", 1, 1, max_attempts=max_attempts)
     return error.value
@@ -167,6 +214,37 @@ async def test_permanent_error_is_not_retried(provider, sleep, monkeypatch, name
     assert provider.requests == 1
     assert sleep.await_count == 0
     assert_no_provider_text(error)
+
+
+@pytest.mark.parametrize(("name", "finish_reason", "answer"), UNFINISHED_CASES)
+async def test_unfinished_answer_is_an_error(provider, sleep, monkeypatch, name, finish_reason, answer):
+    provider.reply = answer
+    provider.finish_reasons[name] = finish_reason
+
+    error = await extract_with_real_client(monkeypatch, name)
+
+    assert provider.requests == 1
+    assert sleep.await_count == 0
+    assert_no_provider_text(error)
+
+
+@pytest.mark.parametrize(
+    ("name", "reply"),
+    [
+        ("google", FIVE_BLOCKS),
+        ("google", f"```json\n{FIVE_BLOCKS}\n```"),
+        ("google", FIVE_BLOCKS.replace("paragraph 1", "paragraph\n1")),
+        ("openai", FIVE_BLOCKS),
+    ],
+    ids=["google", "google-code_fence", "google-line_break_in_a_string", "openai"],
+)
+async def test_finished_answer_returns_all_its_blocks(provider, monkeypatch, name, reply):
+    provider.reply = reply
+    service = service_with_real_client(monkeypatch, name)
+
+    page = await service.aextract_page("data:image/jpeg;base64,dGVzdA==", 1, 1)
+
+    assert [block.reading_order_index for block in page.blocks] == [1, 2, 3, 4, 5]
 
 
 @pytest.mark.parametrize("reply", [429, 500, 503, "close", "silent"])
@@ -241,7 +319,7 @@ async def test_wait_from_the_retry_after_header(provider, sleep, monkeypatch, na
 
 
 LOG_CASES = [
-    pytest.param(name, reply, status_code, id=f"{name}-{case}")
+    pytest.param(name, reply, STOP[name], status_code, id=f"{name}-{case}")
     for name in MODELS
     for case, reply, status_code in [
         ("success", VALID_OUTPUT, 200),
@@ -250,14 +328,19 @@ LOG_CASES = [
         ("exhausted_retries", 503, 502),
     ]
 ]
-LOG_CASES.append(pytest.param("openai", CONTENT_AS_PARTS, 502, id="openai-content_as_parts"))
+LOG_CASES.append(pytest.param("openai", CONTENT_AS_PARTS, "stop", 502, id="openai-content_as_parts"))
+LOG_CASES.extend(
+    pytest.param(name, CUT_ANSWER, reason, 502, id=f"{name}-unfinished_answer")
+    for name, reason in [("google", "MAX_TOKENS"), ("openai", "length")]
+)
 
 
-@pytest.mark.parametrize(("name", "reply", "status_code"), LOG_CASES)
+@pytest.mark.parametrize(("name", "reply", "finish_reason", "status_code"), LOG_CASES)
 def test_logs_never_include_document_content(
-    provider, sleep, monkeypatch, capsys, recwarn, restore_logging, name, reply, status_code
+    provider, sleep, monkeypatch, capsys, recwarn, restore_logging, name, reply, finish_reason, status_code
 ):
     provider.reply = reply
+    provider.finish_reasons[name] = finish_reason
     monkeypatch.setattr(settings, "OPENAI_MODEL", MODELS[name])
     monkeypatch.setattr(settings, "DEBUG", True)
     monkeypatch.setattr(settings, "JSON_LOGS_ENABLED", False)
