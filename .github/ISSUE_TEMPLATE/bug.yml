@@ -1,0 +1,62 @@
+name: Bug report
+description: Something in the service doesn't work as expected.
+type: Bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** Do not attach or paste documents with personal data, or API keys.
+        Check logs, responses and screenshots before you add them.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Endpoint or page
+      placeholder: POST /api/v1/documents/process
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Describe the PDF (pages, tables, scanned or digital). If you need to attach one, use made-up data.
+      placeholder: |
+        1. Upload a 2-page PDF with a table that continues on page 2
+        2. Look at `unified_tables` in the response
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: false
+  - type: textarea
+    id: error
+    attributes:
+      label: Error
+      description: The HTTP status and the `detail` message, or the log lines.
+      render: text
+    validations:
+      required: false
+  - type: input
+    id: request-id
+    attributes:
+      label: X-Request-ID
+      description: From the response headers. In the browser, see the Network tab.
+    validations:
+      required: false
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: "`active_model` in the response of `/api/v1/health`."
+      placeholder: gemini-3.8-flash
+    validations:
+      required: false

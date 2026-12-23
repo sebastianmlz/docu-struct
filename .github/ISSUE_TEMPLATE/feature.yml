@@ -1,0 +1,27 @@
+name: Feature request
+description: A new capability or a change in behavior.
+type: Feature
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you can't do today, or what is hard to do. Do not include personal data or API keys.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Acceptance criteria
+      description: One checkbox for each result that can be checked.
+      placeholder: |
+        - [ ] ...
+        - [ ] ...
+    validations:
+      required: true

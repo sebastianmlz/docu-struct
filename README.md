@@ -113,6 +113,10 @@ tests/
 docs/         technical manual (.docx, in Spanish)
 ```
 
+## Contributing
+
+[AGENTS.md](AGENTS.md) has the commands, conventions and rules for changing the code. [docs/git.md](docs/git.md) describes issues, branches, commits, pull requests and releases.
+
 ## License
 
-© 2026 Sebastián Méndez López. All rights reserved.
+[MIT](LICENSE)
