@@ -1,125 +1,165 @@
-name: CI Pipeline
+name: CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [main]
   pull_request:
-    branches: [ "main" ]
+    branches: [main]
+  schedule:
+    # New vulnerabilities appear in what is already installed.
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Each run on main has its own group: a shared one drops a waiting run when a newer one arrives,
+  # and that commit would have no image.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Same version as the Dockerfile.
+  UV_VERSION: "0.13.6"
+  IMAGE: ghcr.io/sebastianmlz/docu-struct
 
 jobs:
-  # ----------------------------------------------------------------------------
-  # Job 1: Linting, Formatting y Auditoría Estática de Seguridad
-  # ----------------------------------------------------------------------------
-  lint-and-security:
-    name: Code Quality & Security Audit
+  # Filters here and not with paths-ignore: a required check that never starts blocks the pull request.
+  changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          version: "0.13.6"
-
-      - name: Install Project Dependencies
+          # HEAD^1 is the base of a pull request, or the previous main.
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
         run: |
-          uv sync --locked
+          code=true
+          # An error leaves code=true, so the full CI runs.
+          if [[ "$GITHUB_EVENT_NAME" == "push" || "$GITHUB_EVENT_NAME" == "pull_request" ]] &&
+            git diff --quiet HEAD^1 HEAD -- . ':(exclude,glob)*.md' ':(exclude)docs/**'; then
+            code=false
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
 
-      - name: Check Code Style & Linting with Ruff
-        run: |
-          uv run ruff check src/ tests/
-
-      - name: Check Formatting with Ruff
-        run: |
-          uv run ruff format --check src/ tests/
-
-      - name: Check Types with mypy
-        run: |
-          uv run mypy
-
-  # ----------------------------------------------------------------------------
-  # Job 2: Suite Completa de Tests Automatizados con Cobertura
-  # ----------------------------------------------------------------------------
-  test-suite:
-    name: Automated Tests (Python 3.12)
+  check:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    needs: [lint-and-security]
+    timeout-minutes: 15
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          version: "0.13.6"
-
-      - name: Install Project Dependencies
-        run: |
-          uv sync --locked
-
-      - name: Execute Pytest Suite with Coverage
-        run: |
-          uv run pytest -v --cov=docustruct --cov-report=term-missing --cov-report=xml tests/
-
-      - name: Upload Coverage Artifact
-        uses: actions/upload-artifact@v4
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          name: coverage-report
-          path: coverage.xml
-          retention-days: 14
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run --no-sync poe check
 
-  # ----------------------------------------------------------------------------
-  # Job 3: Docker Build & Container Smoke Test
-  # ----------------------------------------------------------------------------
-  docker-smoke-test:
-    name: Docker Build & Health Smoke Test
+  audit:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    needs: [test-suite]
+    timeout-minutes: 10
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          # Nothing is installed, and saving an empty cache fails the job.
+          enable-cache: false
+      # Pillow ImageMath has no fixed version and the service does not use it.
+      # The exception ends by itself when a fix is published.
+      - run: >-
+          uv audit --locked --no-default-groups --preview-features audit-command
+          --ignore-until-fixed GHSA-rr9w-vmjp-9cg9
 
-      - name: Build Docker Container Image
+  image:
+    needs: [changes, check, audit]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          pull: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          # The runtime stage upgrades the system packages. From the cache, it would keep old ones.
+          no-cache-filters: runtime
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+      - name: Smoke test
         run: |
-          docker build -t docustruct:ci-test .
-
-      - name: Start Ephemeral Container
-        run: |
-          docker run -d \
-            --name docustruct-smoke \
-            -p 8000:8000 \
-            -e GEMINI_API_KEY="ci_smoke_key" \
-            docustruct:ci-test
-          sleep 3
-
-      - name: Validate Healthcheck Endpoint
-        run: |
-          echo "Probing container health endpoint..."
-          READY=0
-          for i in {1..20}; do
-            if curl -s -f http://127.0.0.1:8000/api/v1/health; then
-              echo ""
-              echo "Container health check passed successfully!"
-              READY=1
-              break
+          docker run --detach --name smoke --publish 8000:8000 --env GEMINI_API_KEY=ci-dummy "$IMAGE:$GITHUB_SHA"
+          deadline=$((SECONDS + 30))
+          until curl --silent --fail --max-time 2 http://127.0.0.1:8000/api/v1/health; do
+            if ((SECONDS >= deadline)); then
+              docker logs smoke
+              echo "::error::The container did not answer on /api/v1/health within 30 s."
+              exit 1
             fi
-            echo "Attempt $i/20: container is booting. Retrying in 2s..."
-            sleep 2
+            sleep 1
           done
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ github.sha }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: 1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Push the image that passed, without building it again. The release workflow adds the other tags.
+      - if: github.event_name == 'push'
+        run: docker push "$IMAGE:$GITHUB_SHA"
 
-          if [ $READY -ne 1 ]; then
-            echo "Container health check timed out."
+  # The only check that main requires.
+  gate:
+    # Not !cancelled(): GitHub counts a skipped required check as passed.
+    if: always()
+    needs: [changes, check, audit, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          CODE: ${{ needs.changes.outputs.code }}
+          IMAGE_RESULT: ${{ needs.image.result }}
+        run: |
+          echo "Results: $RESULTS"
+          if [[ "$RESULTS" == *failure* || "$RESULTS" == *cancelled* ]]; then
             exit 1
           fi
-
-      - name: Inspect Container Logs & Clean Up
-        if: always()
-        run: |
-          docker logs docustruct-smoke || true
-          docker stop docustruct-smoke || true
-          docker rm docustruct-smoke || true
+          # Only a documentation-only change may skip the image. An empty answer from `changes` is not one.
+          if [[ "$CODE" != "false" && "$IMAGE_RESULT" != "success" ]]; then
+            exit 1
+          fi
