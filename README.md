@@ -115,4 +115,4 @@ docs/         technical manual (.docx, in Spanish)
 
 ## License
 
-© 2026 Sebastián Méndez López. All rights reserved.
+[MIT](LICENSE)
