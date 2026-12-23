@@ -2,7 +2,5 @@
 *
 !pyproject.toml
 !uv.lock
-# pyproject.toml declares it as the package readme, and the build fails without it.
-!README.md
 !src/
 **/__pycache__
