@@ -1,6 +1,7 @@
 """Comprehensive standalone security and hardening tests for local and VPS environments."""
 
 import io
+from unittest.mock import patch
 
 import pypdfium2 as pdfium
 import pytest
@@ -18,6 +19,7 @@ from docustruct.core.security import (
     validate_pdf_magic_bytes,
 )
 from docustruct.main import app
+from docustruct.schemas.document import PageExtraction
 from docustruct.services.pdf_converter import PageDimensionExceededError, PDFConverterService
 
 client = TestClient(app)
@@ -66,6 +68,33 @@ def test_process_endpoint_rejects_fake_pdf_magic_bytes():
     assert "firma binaria requerida" in response.json()["detail"]
 
 
+@pytest.fixture(scope="module")
+def upload_pdf() -> bytes:
+    return create_minimal_valid_pdf_bytes()
+
+
+def test_process_long_filename_preserves_pdf_extension(upload_pdf):
+    name = "a" * 150 + ".PDF"
+    with patch("docustruct.services.vision_extractor.VisionExtractorService.aextract_page") as extract:
+        extract.return_value = PageExtraction(page_number=1, blocks=[])
+        response = client.post("/api/v1/documents/process", files={"file": (name, upload_pdf, "application/pdf")})
+
+    assert response.status_code == 200
+    assert response.json()["data"]["filename"] == "a" * 116 + ".PDF"
+    extract.assert_awaited_once()
+
+
+def test_process_long_filename_rejects_pdf_at_cutoff(upload_pdf):
+    name = "a" * 116 + ".pdf.txt"
+    with patch("docustruct.services.vision_extractor.VisionExtractorService.aextract_page") as extract:
+        extract.return_value = PageExtraction(page_number=1, blocks=[])
+        response = client.post("/api/v1/documents/process", files={"file": (name, upload_pdf, "application/pdf")})
+
+    assert response.status_code == 400
+    assert "Se requiere un archivo PDF (.pdf)" in response.json()["detail"]
+    extract.assert_not_called()
+
+
 def test_sanitize_filename_path_traversal():
     assert sanitize_filename("../../../../etc/shadow.pdf") == "shadow.pdf"
     assert sanitize_filename("..\\..\\Windows\\System32\\cmd.exe.pdf") == "cmd.exe.pdf"
@@ -85,6 +114,26 @@ def test_sanitize_filename_missing_extension():
     assert sanitize_filename("reporte_sin_extension") == "reporte_sin_extension"
     assert sanitize_filename("") == "document.pdf"
     assert sanitize_filename(None) == "document.pdf"
+
+
+@pytest.mark.parametrize("stem_length", [115, 116, 117, 250])
+@pytest.mark.parametrize("extension", [".pdf", ".PDF", ".PdF"])
+def test_sanitize_filename_preserves_pdf_extension(stem_length, extension):
+    stem = "a" * stem_length
+    assert sanitize_filename(stem + extension) == stem[:116] + extension
+
+
+def test_sanitize_filename_preserves_final_extension_at_cutoff():
+    stem = "a" * 116 + ".pdf"
+    assert sanitize_filename(stem + ".txt") == "a" * 116 + ".txt"
+    assert sanitize_filename(stem + "x") == "a" * 115 + ".pdfx"
+    assert sanitize_filename("a" * 150) == "a" * 120
+
+
+def test_sanitize_filename_oversized_extension_does_not_expose_pdf():
+    clean = sanitize_filename("a" * 116 + ".pdf." + "x" * 150)
+    assert 0 < len(clean) <= 120
+    assert not clean.lower().endswith(".pdf")
 
 
 def test_in_memory_rate_limiter_logic():

@@ -11,6 +11,7 @@ import threading
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from os.path import splitext
 
 from fastapi import Request
 
@@ -53,7 +54,7 @@ def sanitize_filename(raw_filename: str | None) -> str:
     """Reduces an uploaded file name to a safe one, against path traversal and injection.
 
     Unix and Windows directories are removed. Only ASCII letters, digits, '_', '.' and '-' are kept,
-    and whitespace becomes '_'. The name is cut to 120 characters.
+    and whitespace becomes '_'. Shorten the stem first to keep the name within 120 characters.
     """
     if not raw_filename or not raw_filename.strip():
         return "document.pdf"
@@ -65,8 +66,11 @@ def sanitize_filename(raw_filename: str | None) -> str:
     clean_name = re.sub(r"[^\w\.\-\s]", "_", base_name, flags=re.ASCII)
     clean_name = re.sub(r"\s+", "_", clean_name).strip("._")
 
-    if len(clean_name) > 120:
-        clean_name = clean_name[:120]
+    max_length = 120
+    if len(clean_name) > max_length:
+        stem, extension = splitext(clean_name)
+        extension = extension[: max_length - 1]
+        clean_name = stem[: max_length - len(extension)] + extension
 
     return clean_name or "document.pdf"
 
