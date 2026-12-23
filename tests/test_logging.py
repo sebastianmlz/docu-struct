@@ -33,7 +33,7 @@ def test_request_id_context_and_filter():
         exc_info=None,
     )
     assert log_filter.filter(record) is True
-    assert record.request_id == "test-corr-uuid-456"
+    assert vars(record)["request_id"] == "test-corr-uuid-456"
 
 
 def test_structured_json_formatter():
@@ -70,6 +70,7 @@ def test_structured_json_formatter_with_exception():
         raise ValueError("Error forzado de prueba")
     except ValueError:
         import sys
+
         record = logging.LogRecord(
             name="docustruct.error",
             level=logging.ERROR,
@@ -141,4 +142,3 @@ def test_setup_logging_json_mode_and_console_mode():
         root = logging.getLogger()
         assert len(root.handlers) == 1
         assert not isinstance(root.handlers[0].formatter, StructuredJSONFormatter)
-

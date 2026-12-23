@@ -32,14 +32,22 @@ async def lifespan(app: FastAPI):
     logger.info("Modelo LLM Activo: %s", settings.OPENAI_MODEL)
     logger.info("Límites: Máx %d págs, %d MB", settings.MAX_PAGES_PER_DOCUMENT, settings.MAX_UPLOAD_SIZE_MB)
     logger.info("DPI de Renderizado: %d DPI", settings.PDF_RENDER_DPI)
-    logger.info("Caché Idempotente: %s (Max: %d docs, TTL: %ds)", settings.CACHE_ENABLED, settings.CACHE_MAX_ENTRIES, settings.CACHE_TTL_SECONDS)
+    logger.info(
+        "Caché Idempotente: %s (Max: %d docs, TTL: %ds)",
+        settings.CACHE_ENABLED,
+        settings.CACHE_MAX_ENTRIES,
+        settings.CACHE_TTL_SECONDS,
+    )
     logger.info("Métricas Prometheus: %s (/metrics)", settings.METRICS_ENABLED)
     if settings.is_gemini_configured:
         logger.info("API Key de Google Gemini: Configurada [OK]")
     if settings.is_openai_configured:
         logger.info("API Key de OpenAI: Configurada [OK]")
     if not settings.is_llm_configured:
-        logger.warning("No hay API Key configurada para el proveedor activo (%s)", settings.get_provider_for_model(settings.OPENAI_MODEL))
+        logger.warning(
+            "No hay API Key configurada para el proveedor activo (%s)",
+            settings.get_provider_for_model(settings.OPENAI_MODEL),
+        )
     logger.info("=========================================================")
 
     yield

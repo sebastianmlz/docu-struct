@@ -4,7 +4,7 @@ import json
 import logging
 import sys
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from docustruct.core.config import settings
 
@@ -34,7 +34,7 @@ class StructuredJSONFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         log_payload = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
             "message": record.getMessage(),
@@ -48,10 +48,28 @@ class StructuredJSONFormatter(logging.Formatter):
 
         # Capturar atributos extra personalizados pasados al log
         standard_attrs = {
-            "name", "msg", "args", "levelname", "levelno", "pathname", "filename",
-            "module", "exc_info", "exc_text", "stack_info", "lineno", "funcName",
-            "created", "msecs", "relativeCreated", "thread", "threadName",
-            "processName", "process", "message", "request_id"
+            "name",
+            "msg",
+            "args",
+            "levelname",
+            "levelno",
+            "pathname",
+            "filename",
+            "module",
+            "exc_info",
+            "exc_text",
+            "stack_info",
+            "lineno",
+            "funcName",
+            "created",
+            "msecs",
+            "relativeCreated",
+            "thread",
+            "threadName",
+            "processName",
+            "process",
+            "message",
+            "request_id",
         }
         extras = {k: v for k, v in record.__dict__.items() if k not in standard_attrs and not k.startswith("_")}
         if extras:
@@ -70,9 +88,7 @@ def setup_logging() -> None:
     if settings.JSON_LOGS_ENABLED:
         handler.setFormatter(StructuredJSONFormatter())
     else:
-        console_format = (
-            "[%(asctime)s] [%(levelname)s] [req:%(request_id)s] [%(name)s:%(lineno)d] - %(message)s"
-        )
+        console_format = "[%(asctime)s] [%(levelname)s] [req:%(request_id)s] [%(name)s:%(lineno)d] - %(message)s"
         handler.setFormatter(logging.Formatter(console_format, datefmt="%Y-%m-%d %H:%M:%S"))
 
     root_logger = logging.getLogger()

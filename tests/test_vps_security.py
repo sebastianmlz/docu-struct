@@ -156,6 +156,7 @@ async def test_concurrency_guard_saturation():
     """Valida que si se agotan las ranuras del semáforo se lance ServerCapacityExceededError."""
     # Crear un guardián temporal con 1 sola ranura
     from docustruct.core.security import ConcurrencyGuard
+
     strict_guard = ConcurrencyGuard(max_slots=1)
 
     async with strict_guard.acquire_slot():

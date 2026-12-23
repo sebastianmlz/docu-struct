@@ -47,9 +47,7 @@ class RenderedDocument(BaseModel):
 
     total_pages: int = Field(ge=1, description="Número total de páginas renderizadas.")
     dpi: int = Field(ge=72, description="DPI utilizado para la rasterización.")
-    pages: list[RenderedPage] = Field(
-        default_factory=list, description="Lista de páginas renderizadas."
-    )
+    pages: list[RenderedPage] = Field(default_factory=list, description="Lista de páginas renderizadas.")
 
 
 class PDFConverterService:

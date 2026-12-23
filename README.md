@@ -89,11 +89,11 @@ The service accepts files from anyone, so:
 The tests are written with pytest.
 
 ```bash
-uv run poe check      # lint, security scan and tests
+uv run poe check      # lint, format check, types and tests
 uv run pytest --cov   # tests with coverage
 ```
 
-On every push or pull request to `main`, GitHub Actions runs Ruff, Bandit and the tests on Python 3.12. It also starts the Docker image and checks that `/api/v1/health` responds.
+On every push or pull request to `main`, GitHub Actions runs Ruff (lint and format check), mypy and the tests on Python 3.12. It also starts the Docker image and checks that `/api/v1/health` responds.
 
 When a `v*.*.*` tag is created, another workflow builds the image, scans it with Trivy and publishes it to GitHub Container Registry.
 

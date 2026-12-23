@@ -34,9 +34,13 @@ jobs:
         run: |
           uv run ruff check src/ tests/
 
-      - name: AST Security Vulnerability Scan with Bandit
+      - name: Check Formatting with Ruff
         run: |
-          uv run bandit -r src/ -ll
+          uv run ruff format --check src/ tests/
+
+      - name: Check Types with mypy
+        run: |
+          uv run mypy
 
   # ----------------------------------------------------------------------------
   # Job 2: Suite Completa de Tests Automatizados con Cobertura

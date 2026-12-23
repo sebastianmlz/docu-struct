@@ -55,12 +55,16 @@ def test_idempotent_cache_hit_on_process_endpoint():
     mock_rendered_doc = RenderedDocument(
         total_pages=1,
         dpi=150,
-        pages=[RenderedPage(page_number=1, image_base64_uri="data:image/jpeg;base64,mock", width_px=800, height_px=600)],
+        pages=[
+            RenderedPage(page_number=1, image_base64_uri="data:image/jpeg;base64,mock", width_px=800, height_px=600)
+        ],
     )
 
     with (
         patch("docustruct.services.pdf_converter.PDFConverterService.convert", return_value=mock_rendered_doc),
-        patch("docustruct.services.vision_extractor.VisionExtractorService.aextract_page", new_callable=AsyncMock) as mock_extract,
+        patch(
+            "docustruct.services.vision_extractor.VisionExtractorService.aextract_page", new_callable=AsyncMock
+        ) as mock_extract,
     ):
         mock_extract.return_value = mock_page_extraction
 

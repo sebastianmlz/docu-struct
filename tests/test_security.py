@@ -112,4 +112,7 @@ def test_empty_zero_byte_pdf_upload():
         files={"file": ("vacio.pdf", b"", "application/pdf")},
     )
     assert response.status_code == 400
-    assert "El archivo PDF est\xc3\xa1 vac\xc3\xado".encode().decode() in response.json()["detail"] or "vacío" in response.json()["detail"]
+    assert (
+        "El archivo PDF est\xc3\xa1 vac\xc3\xado".encode().decode() in response.json()["detail"]
+        or "vacío" in response.json()["detail"]
+    )

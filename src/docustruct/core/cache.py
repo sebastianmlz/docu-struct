@@ -100,9 +100,7 @@ class IdempotentDocumentCache:
                 "misses": self._misses,
                 "evictions": self._evictions,
                 "hit_ratio": (
-                    round(self._hits / (self._hits + self._misses), 3)
-                    if (self._hits + self._misses) > 0
-                    else 0.0
+                    round(self._hits / (self._hits + self._misses), 3) if (self._hits + self._misses) > 0 else 0.0
                 ),
             }
 

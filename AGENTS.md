@@ -12,9 +12,10 @@ Python 3.12 and [uv](https://docs.astral.sh/uv/). Run them from the repository r
 | `uv sync` | Creates `.venv` and installs the service and the development tools |
 | `uv run poe dev` | Runs the service at http://localhost:8000 with reload |
 | `uv run poe test` | Runs the tests. Add `--cov` for coverage |
-| `uv run poe lint` | Lints `src` and `tests` |
-| `uv run bandit -r src -ll` | Scans for security problems |
-| `uv run poe check` | Lints, scans and tests |
+| `uv run poe lint` | Lints `src` and `tests`, including the security rules |
+| `uv run poe fmt` | Formats `src` and `tests` and applies the safe lint fixes |
+| `uv run poe types` | Checks the types of `src` and `tests` with mypy |
+| `uv run poe check` | Lints, checks the format and the types, and tests |
 
 A change is done when `uv run poe check` passes.
 

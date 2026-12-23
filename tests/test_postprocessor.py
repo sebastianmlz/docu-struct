@@ -159,8 +159,12 @@ def test_heuristic_vertical_continuation_without_explicit_id():
         ),
     )
 
-    p1 = PageExtraction(page_number=1, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p1)])
-    p2 = PageExtraction(page_number=2, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p2)])
+    p1 = PageExtraction(
+        page_number=1, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p1)]
+    )
+    p2 = PageExtraction(
+        page_number=2, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p2)]
+    )
 
     result = postprocessor.process("doc-gastos", "gastos.pdf", [p1, p2])
 
@@ -196,8 +200,12 @@ def test_censorship_detection_and_column_padding_defense():
         ),
     )
 
-    p1 = PageExtraction(page_number=1, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p1)])
-    p2 = PageExtraction(page_number=2, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p2)])
+    p1 = PageExtraction(
+        page_number=1, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p1)]
+    )
+    p2 = PageExtraction(
+        page_number=2, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p2)]
+    )
 
     result = postprocessor.process("doc-censor", "confidencial.pdf", [p1, p2])
 
@@ -234,7 +242,9 @@ def test_credential_and_signature_aggregation_and_deduplication():
     p2 = PageExtraction(
         page_number=2,
         blocks=[
-            DocumentBlock(reading_order_index=1, block_type=BlockType.IDENTITY_CREDENTIAL, credential_data=cred_duplicate),
+            DocumentBlock(
+                reading_order_index=1, block_type=BlockType.IDENTITY_CREDENTIAL, credential_data=cred_duplicate
+            ),
             DocumentBlock(reading_order_index=2, block_type=BlockType.IDENTITY_CREDENTIAL, credential_data=cred_2),
             DocumentBlock(reading_order_index=3, block_type=BlockType.STAMP_SIGNATURE, signature_data=sig_2),
         ],
@@ -288,8 +298,12 @@ def test_different_headers_rejected_as_independent_tables():
         ),
     )
 
-    p1 = PageExtraction(page_number=1, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p1)])
-    p2 = PageExtraction(page_number=2, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p2)])
+    p1 = PageExtraction(
+        page_number=1, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p1)]
+    )
+    p2 = PageExtraction(
+        page_number=2, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p2)]
+    )
 
     result = postprocessor.process("doc-prueba", "PRUEBA.pdf", [p1, p2])
 
@@ -344,8 +358,12 @@ def test_vertical_continuation_without_repeated_headers():
         ),
     )
 
-    p1 = PageExtraction(page_number=1, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p1)])
-    p2 = PageExtraction(page_number=2, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p2)])
+    p1 = PageExtraction(
+        page_number=1, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p1)]
+    )
+    p2 = PageExtraction(
+        page_number=2, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p2)]
+    )
 
     result = postprocessor.process("doc-inv", "inventario.pdf", [p1, p2])
 
@@ -383,8 +401,12 @@ def test_vertical_continuation_with_fuzzy_matching_headers_and_dedup():
         ),
     )
 
-    p1 = PageExtraction(page_number=1, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p1)])
-    p2 = PageExtraction(page_number=2, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p2)])
+    p1 = PageExtraction(
+        page_number=1, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p1)]
+    )
+    p2 = PageExtraction(
+        page_number=2, blocks=[DocumentBlock(reading_order_index=1, block_type=BlockType.TABLE, table_data=table_p2)]
+    )
 
     result = postprocessor.process("doc-fact", "factura.pdf", [p1, p2])
 
@@ -497,4 +519,3 @@ def test_horizontal_continuation_isolated_from_older_pages_with_same_local_id():
     assert t_unified_p3.headers == ["RUT", "NOMBRE", "CARGO", "EVAL_Q1", "EVAL_Q2", "RESULTADO_GLOBAL"]
     assert len(t_unified_p3.rows[0]) == 6
     assert t_unified_p3.rows[0] == ["15.234.887-2", "Ricardo", "Cloud", "94.5%", "96.2%", "APROBADO"]
-

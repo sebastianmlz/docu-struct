@@ -18,9 +18,6 @@ class Settings(BaseSettings):
     VERSION: str = version("docustruct")
     DEBUG: bool = False
 
-    # Red y Enlace ASGI (0.0.0.0 requerido para contenedor Docker)
-    HOST: str = "0.0.0.0"  # nosec B104
-    PORT: int = 8000
     CORS_ORIGINS: str = Field(
         default="*",
         description="Orígenes permitidos para CORS (separados por coma o '*').",
@@ -169,10 +166,7 @@ class Settings(BaseSettings):
     @property
     def effective_gemini_key(self) -> str:
         """Obtiene la clave activa de Google Gemini."""
-        return (
-            self.GEMINI_API_KEY.get_secret_value().strip()
-            or self.GOOGLE_API_KEY.get_secret_value().strip()
-        )
+        return self.GEMINI_API_KEY.get_secret_value().strip() or self.GOOGLE_API_KEY.get_secret_value().strip()
 
     @property
     def effective_openai_key(self) -> str:

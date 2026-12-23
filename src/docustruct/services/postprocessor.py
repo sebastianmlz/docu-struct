@@ -99,9 +99,7 @@ class DocumentPostprocessor:
         return result
 
     @classmethod
-    def _can_stitch_vertical(
-        cls, parent: TablePayload, child: TablePayload
-    ) -> tuple[bool, str]:
+    def _can_stitch_vertical(cls, parent: TablePayload, child: TablePayload) -> tuple[bool, str]:
         """Evalúa deterministamente si la tabla hija puede ser una continuación vertical legítima del padre."""
         parent_cols = len(parent.headers)
         child_cols = len(child.headers)
@@ -110,9 +108,7 @@ class DocumentPostprocessor:
         parent_norm = [_normalize_header_token(h) for h in parent.headers]
         child_norm = [_normalize_header_token(h) for h in child.headers]
 
-        child_has_no_real_headers = not child.headers or all(
-            _is_generic_header(h) for h in child.headers
-        )
+        child_has_no_real_headers = not child.headers or all(_is_generic_header(h) for h in child.headers)
 
         # Caso 1: La tabla hija tiene encabezados explícitos sustanciales
         if not child_has_no_real_headers:
@@ -123,9 +119,7 @@ class DocumentPostprocessor:
             # B. Misma cantidad de columnas y coincidencia léxica alta (>= 50%)
             if parent_cols > 0 and parent_cols == child_cols:
                 matching_count = sum(
-                    1
-                    for p, c in zip(parent_norm, child_norm, strict=True)
-                    if p and c and (p == c or p in c or c in p)
+                    1 for p, c in zip(parent_norm, child_norm, strict=True) if p and c and (p == c or p in c or c in p)
                 )
                 if (matching_count / parent_cols) >= 0.5:
                     return True, f"Encabezados coincidentes ({matching_count}/{parent_cols} columnas)"
@@ -149,8 +143,7 @@ class DocumentPostprocessor:
         # Caso 2: La tabla hija NO tiene encabezados reales (arranca directamente con filas de datos)
         if child.rows:
             if child_row_cols == parent_cols and (
-                parent.split_metadata.has_subsequent_continuation
-                or child.split_metadata.is_continuation
+                parent.split_metadata.has_subsequent_continuation or child.split_metadata.is_continuation
             ):
                 return (
                     True,
@@ -165,9 +158,7 @@ class DocumentPostprocessor:
         return False, "Tabla hija sin filas ni encabezados válidos para continuación"
 
     @classmethod
-    def _can_stitch_horizontal(
-        cls, parent: TablePayload, child: TablePayload
-    ) -> tuple[bool, str]:
+    def _can_stitch_horizontal(cls, parent: TablePayload, child: TablePayload) -> tuple[bool, str]:
         """Evalúa si la tabla hija corresponde a columnas adicionales (tabla ancha dividida horizontalmente)."""
         if child.split_metadata.split_type != TableSplitType.HORIZONTAL_CONTINUATION:
             return (
@@ -209,13 +200,14 @@ class DocumentPostprocessor:
             p_num = page.page_number
             page_local_to_canonical[p_num] = {}
 
-            table_blocks = [
-                b for b in sorted(page.blocks, key=lambda b: b.reading_order_index)
+            page_tables = [
+                b.table_data
+                for b in sorted(page.blocks, key=lambda b: b.reading_order_index)
                 if b.block_type == BlockType.TABLE and b.table_data is not None
             ]
 
-            for block_idx, block in enumerate(table_blocks, start=1):
-                current_table = copy.deepcopy(block.table_data)
+            for block_idx, table in enumerate(page_tables, start=1):
+                current_table = copy.deepcopy(table)
                 meta = current_table.split_metadata
                 raw_table_id = meta.table_id
 
@@ -310,9 +302,7 @@ class DocumentPostprocessor:
                         can_v, reason_v = self._can_stitch_vertical(target_parent, current_table)
                         if can_v:
                             self._stitch_vertical(target_parent, current_table)
-                            target_parent.split_metadata.has_subsequent_continuation = (
-                                meta.has_subsequent_continuation
-                            )
+                            target_parent.split_metadata.has_subsequent_continuation = meta.has_subsequent_continuation
                             last_table_seen = target_parent
                             last_table_page = p_num
                             reconciled = True
@@ -402,7 +392,7 @@ class DocumentPostprocessor:
         # Si no hubo headers nuevos, agregar todas las columnas hijas
         if not added_indices:
             added_indices = list(range(len(child.headers)))
-            parent.headers.extend([f"Col_Ext_{i+1}" for i in added_indices])
+            parent.headers.extend([f"Col_Ext_{i + 1}" for i in added_indices])
 
         # Anexar las celdas correspondientes a cada fila
         max_rows = max(len(parent.rows), len(child.rows))

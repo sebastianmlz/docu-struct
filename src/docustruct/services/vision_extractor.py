@@ -176,10 +176,7 @@ class VisionExtractorService:
             logger.info("Conectando con endpoint local/personalizado OpenAI en: %s", settings.OPENAI_BASE_URL)
 
         # Modelos con capacidad de razonamiento adaptativo (gpt-5.6-terra, o1, o3) aceptan reasoning_effort
-        is_reasoning_model = any(
-            self.model_name.lower().startswith(prefix)
-            for prefix in ("gpt-5", "o1", "o3", "o4")
-        )
+        is_reasoning_model = any(self.model_name.lower().startswith(prefix) for prefix in ("gpt-5", "o1", "o3", "o4"))
 
         if is_reasoning_model and self.reasoning_effort:
             kwargs["reasoning_effort"] = self.reasoning_effort
@@ -316,7 +313,16 @@ class VisionExtractorService:
                 err_str = str(exc).lower()
                 is_transient = any(
                     term in err_str
-                    for term in ("503", "unavailable", "demand", "429", "rate", "overload", "timeout", "resource_exhausted")
+                    for term in (
+                        "503",
+                        "unavailable",
+                        "demand",
+                        "429",
+                        "rate",
+                        "overload",
+                        "timeout",
+                        "resource_exhausted",
+                    )
                 )
 
                 if is_transient and attempt < max_attempts:
@@ -329,7 +335,7 @@ class VisionExtractorService:
                         backoff = min(retry_delay, 60.0)
                     else:
                         base_backoff = (2**attempt) * 1.5
-                        jitter = random.uniform(0.8, 1.2)  # nosec B311
+                        jitter = random.uniform(0.8, 1.2)  # noqa: S311 - retry jitter, not cryptography
                         backoff = round(base_backoff * jitter, 2)
 
                     logger.warning(
@@ -347,6 +353,9 @@ class VisionExtractorService:
                 raise ExtractionModelError(
                     f"Fallo durante la invocación del modelo multimodal en la página {page_number}: {exc}"
                 ) from exc
+
+        # Every attempt returns, raises or retries, so the loop only ends here if it never ran.
+        raise AssertionError("max_attempts must be at least 1")
 
     def extract_page(
         self,

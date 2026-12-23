@@ -191,13 +191,14 @@ def test_process_payload_too_large_fails():
 def test_process_missing_credentials_returns_503():
     """Valida que la falta de API Key durante la inferencia retorne HTTP 503 Service Unavailable."""
     pdf_bytes = create_synthetic_pdf(num_pages=1)
-    with patch("docustruct.core.config.settings.OPENAI_API_KEY", SecretStr("")), \
-         patch("docustruct.core.config.settings.GEMINI_API_KEY", SecretStr("")), \
-         patch("docustruct.core.config.settings.GOOGLE_API_KEY", SecretStr("")):
+    with (
+        patch("docustruct.core.config.settings.OPENAI_API_KEY", SecretStr("")),
+        patch("docustruct.core.config.settings.GEMINI_API_KEY", SecretStr("")),
+        patch("docustruct.core.config.settings.GOOGLE_API_KEY", SecretStr("")),
+    ):
         response = client.post(
             "/api/v1/documents/process",
             files={"file": ("test.pdf", pdf_bytes, "application/pdf")},
         )
         assert response.status_code == 503
         assert "no está configurada" in response.json()["detail"]
-

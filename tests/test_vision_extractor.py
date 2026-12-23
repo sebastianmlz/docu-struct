@@ -82,6 +82,7 @@ def test_get_llm_configures_temperature_for_gpt4o():
 def test_get_llm_configures_gemini():
     """Valida la instanciación de ChatGoogleGenerativeAI para modelos Gemini."""
     from langchain_google_genai import ChatGoogleGenerativeAI
+
     settings_gemini = Settings(
         GEMINI_API_KEY=SecretStr("fake-gemini-key"),
         OPENAI_MODEL="gemini-3.8-flash",
@@ -221,8 +222,11 @@ def test_extract_page_sync_success_with_mock():
 
     assert result.page_number == 1
     assert len(result.blocks) == 2
-    assert result.blocks[0].header_data.document_title == "Contrato de Servicios"
-    assert result.blocks[1].credential_data.id_number == "18.999.888-K"
+    header, credential = result.blocks[0].header_data, result.blocks[1].credential_data
+    assert header is not None
+    assert header.document_title == "Contrato de Servicios"
+    assert credential is not None
+    assert credential.id_number == "18.999.888-K"
 
 
 @pytest.mark.asyncio
@@ -254,7 +258,9 @@ async def test_aextract_page_async_success_with_mock():
 
     assert result.page_number == 2
     assert len(result.blocks) == 1
-    assert result.blocks[0].text_data.content == "Texto extraído asíncronamente"
+    text = result.blocks[0].text_data
+    assert text is not None
+    assert text.content == "Texto extraído asíncronamente"
 
 
 def test_page_number_normalization_if_model_returns_mismatch():
@@ -279,6 +285,7 @@ def test_page_number_normalization_if_model_returns_mismatch():
 
 def test_extraction_model_error_wraps_upstream_failures():
     """Valida que cualquier fallo de red o del LLM se envuelva en ExtractionModelError."""
+
     def failing_runner(_):
         raise RuntimeError("OpenAI 500 Internal Server Error")
 
