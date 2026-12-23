@@ -30,7 +30,7 @@ class InvalidPDFMagicBytesError(SecurityValidationError):
 
 
 class ServerCapacityExceededError(SecurityValidationError):
-    """No processing slot is free, or the server is shutting down."""
+    """No processing slot is free."""
 
 
 def validate_pdf_magic_bytes(pdf_bytes: bytes) -> None:
@@ -144,16 +144,12 @@ rate_limiter = InMemoryRateLimiter()
 
 
 class ConcurrencyGuard:
-    """Limits the documents processed at once (MAX_CONCURRENT_JOBS), to protect the memory of the server.
-
-    On shutdown, `drain` rejects new documents and waits for the running ones.
-    """
+    """Limit the number of documents processed at once to protect server memory."""
 
     def __init__(self, max_slots: int | None = None) -> None:
         self._max_slots = max_slots or settings.MAX_CONCURRENT_JOBS
         self._semaphore: asyncio.Semaphore | None = None
         self._active_count = 0
-        self._is_shutting_down = False
         self._lock = asyncio.Lock()
 
     def _get_semaphore(self) -> asyncio.Semaphore:
@@ -163,13 +159,7 @@ class ConcurrencyGuard:
 
     @asynccontextmanager
     async def acquire_slot(self) -> AsyncIterator[None]:
-        """Takes a processing slot without waiting: if none is free or the server is shutting down, it raises."""
-        if self._is_shutting_down:
-            telemetry_registry.record_concurrency_rejection()
-            raise ServerCapacityExceededError(
-                "El servidor está en proceso de apagado ordenado. No se aceptan nuevos documentos."
-            )
-
+        """Take a processing slot or reject the request immediately if none is free."""
         sem = self._get_semaphore()
 
         if sem.locked():
@@ -198,31 +188,9 @@ class ConcurrencyGuard:
                 telemetry_registry.set_active_concurrency(self._active_count)
                 logger.info("Processing slot released. Active jobs: %d/%d", self._active_count, self._max_slots)
 
-    async def drain(self, timeout_seconds: float = 15.0) -> bool:
-        """Rejects new jobs and waits for the running ones. False if some still run at the timeout."""
-        self._is_shutting_down = True
-        logger.info("Waiting for the running jobs before shutdown. Timeout: %.1fs", timeout_seconds)
-        start = time.time()
-        while self._active_count > 0 and (time.time() - start) < timeout_seconds:
-            await asyncio.sleep(0.25)
-
-        if self._active_count == 0:
-            logger.info("All jobs finished.")
-            return True
-
-        logger.warning(
-            "Shutdown timeout reached with %d jobs still running.",
-            self._active_count,
-        )
-        return False
-
     @property
     def active_jobs(self) -> int:
         return self._active_count
-
-    @property
-    def is_shutting_down(self) -> bool:
-        return self._is_shutting_down
 
 
 concurrency_guard = ConcurrencyGuard()

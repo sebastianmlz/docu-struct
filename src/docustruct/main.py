@@ -14,7 +14,6 @@ from fastapi.staticfiles import StaticFiles
 from docustruct.api.router import api_router
 from docustruct.core.config import settings
 from docustruct.core.logging import set_request_id, setup_logging
-from docustruct.core.security import concurrency_guard
 from docustruct.core.telemetry import telemetry_registry
 from docustruct.web.router import web_router
 
@@ -26,7 +25,7 @@ STATIC_DIR = BASE_DIR / "web" / "static"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Sets up logging at startup and waits for the running jobs at shutdown."""
+    """Sets up logging and reports the service configuration."""
     setup_logging()
     logger.info("=========================================================")
     logger.info("Starting %s (v%s)", settings.PROJECT_NAME, settings.VERSION)
@@ -53,8 +52,6 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    logger.info("Shutting down %s...", settings.PROJECT_NAME)
-    await concurrency_guard.drain(timeout_seconds=float(settings.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS))
     logger.info("Shutdown complete.")
 
 
@@ -151,7 +148,7 @@ app.include_router(api_router)
     tags=["Telemetría"],
 )
 async def prometheus_metrics():
-    """Exporta métricas operacionales de concurrencia, peticiones, latencia y caché para Prometheus."""
+    """Export operational metrics in Prometheus format."""
     if not settings.METRICS_ENABLED:
         return Response(content="Métricas deshabilitadas.\n", status_code=404, media_type="text/plain")
     exposition = telemetry_registry.generate_prometheus_exposition()
@@ -164,5 +161,5 @@ async def prometheus_metrics():
     tags=["Telemetría"],
 )
 async def json_telemetry():
-    """Retorna estado y estadísticas operacionales en formato JSON."""
+    """Return operational statistics as JSON."""
     return telemetry_registry.to_json()
