@@ -53,5 +53,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${PORT:-8000}/api/v1/health', timeout=4)"
 
 # The platform may choose the port. `exec` lets uvicorn receive the stop signal.
-# No proxy headers: only CLIENT_IP_HEADER decides which header gives the client IP.
-CMD ["sh", "-c", "exec uvicorn docustruct.main:app --host 0.0.0.0 --port ${PORT:-8000} --no-access-log --no-proxy-headers"]
+CMD ["sh", "-c", "exec python -m docustruct.server --port ${PORT:-8000}"]

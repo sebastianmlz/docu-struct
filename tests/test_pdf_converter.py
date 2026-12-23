@@ -5,6 +5,7 @@ import io
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import MagicMock
 
 import pypdfium2 as pdfium
 import pytest
@@ -14,6 +15,7 @@ from docustruct.services.pdf_converter import (
     CorruptPDFError,
     ExceededPageLimitError,
     PDFConverterService,
+    has_pending_conversions,
 )
 from docustruct.utils.image_utils import (
     base64_data_uri_to_pil,
@@ -93,6 +95,30 @@ def test_convert_exceeds_max_pages_fails_fast():
         service.convert(pdf_bytes)
 
     assert "superando el límite máximo permitido de 5" in str(exc_info.value)
+
+
+def test_shutdown_sees_worker_waiting_for_pdfium(monkeypatch):
+    """Between owners the lock is free, but the waiting worker still prevents process exit."""
+    waiting, proceed = threading.Event(), threading.Event()
+    lock = MagicMock()
+    lock.locked.return_value = False
+
+    def wait_to_acquire():
+        waiting.set()
+        assert proceed.wait(5)
+
+    lock.__enter__.side_effect = wait_to_acquire
+    monkeypatch.setattr("docustruct.services.pdf_converter._PDFIUM_LOCK", lock)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        worker = pool.submit(PDFConverterService().convert, b"")
+        try:
+            assert waiting.wait(5)
+            assert has_pending_conversions()
+        finally:
+            proceed.set()
+        with pytest.raises(CorruptPDFError):
+            worker.result(timeout=5)
+    assert not has_pending_conversions()
 
 
 def test_concurrent_conversions_never_overlap_inside_pdfium(monkeypatch):

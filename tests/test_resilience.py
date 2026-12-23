@@ -1,4 +1,4 @@
-"""Unit tests for resilience, jitter retries, idempotent caching in /process, and graceful shutdown."""
+"""Unit tests for resilience, jitter retries, idempotent caching in /process, and job cancellation."""
 
 import asyncio
 import logging
@@ -11,7 +11,7 @@ from httpx import ASGITransport, AsyncClient
 from langchain_core.exceptions import ModelRateLimitError
 
 from docustruct.core.cache import document_cache
-from docustruct.core.security import ConcurrencyGuard, ServerCapacityExceededError
+from docustruct.core.security import ConcurrencyGuard
 from docustruct.core.telemetry import telemetry_registry
 from docustruct.main import app
 from docustruct.schemas.document import PageExtraction
@@ -22,28 +22,18 @@ client = TestClient(app)
 
 
 @pytest.mark.asyncio
-async def test_concurrency_guard_drain_and_shutdown():
-    guard = ConcurrencyGuard(max_slots=2)
+async def test_concurrency_guard_releases_slot_on_cancellation():
+    guard = ConcurrencyGuard(max_slots=1)
 
-    # One slot taken, as by a job in progress.
+    with pytest.raises(asyncio.CancelledError):
+        async with guard.acquire_slot():
+            assert guard.active_jobs == 1
+            raise asyncio.CancelledError
+
+    assert guard.active_jobs == 0
     async with guard.acquire_slot():
         assert guard.active_jobs == 1
-
-        drain_task = asyncio.create_task(guard.drain(timeout_seconds=2.0))
-        await asyncio.sleep(0.05)
-
-        # While draining, new jobs are rejected.
-        with pytest.raises(ServerCapacityExceededError) as exc_info:
-            async with guard.acquire_slot():
-                pass
-        assert "apagado ordenado" in str(exc_info.value)
-
-        await asyncio.sleep(0.1)
-
-    drain_result = await drain_task
-    assert drain_result is True
     assert guard.active_jobs == 0
-    assert guard.is_shutting_down is True
 
 
 def api_log_messages(caplog):

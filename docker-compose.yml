@@ -5,6 +5,8 @@ services:
       dockerfile: Dockerfile
     container_name: docustruct-api
     restart: unless-stopped
+    # Allow the maximum 60-second Uvicorn timeout plus time to exit.
+    stop_grace_period: 65s
     ports:
       - "8000:8000"
     env_file:
