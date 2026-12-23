@@ -1,4 +1,4 @@
-"""Central API router aggregating all versioned endpoints."""
+"""The FastAPI application: lifespan, middleware, static files and metrics endpoints."""
 
 import logging
 import time
@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.routing import iter_route_contexts
 from fastapi.staticfiles import StaticFiles
 
 from docustruct.api.router import api_router
@@ -25,36 +26,36 @@ STATIC_DIR = BASE_DIR / "web" / "static"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Ciclo de vida de la aplicación: configuración al arranque y cierre ordenado (graceful shutdown)."""
+    """Sets up logging at startup and waits for the running jobs at shutdown."""
     setup_logging()
     logger.info("=========================================================")
-    logger.info("Iniciando %s (v%s)", settings.PROJECT_NAME, settings.VERSION)
-    logger.info("Modelo LLM Activo: %s", settings.OPENAI_MODEL)
-    logger.info("Límites: Máx %d págs, %d MB", settings.MAX_PAGES_PER_DOCUMENT, settings.MAX_UPLOAD_SIZE_MB)
-    logger.info("DPI de Renderizado: %d DPI", settings.PDF_RENDER_DPI)
+    logger.info("Starting %s (v%s)", settings.PROJECT_NAME, settings.VERSION)
+    logger.info("Active model: %s", settings.OPENAI_MODEL)
+    logger.info("Limits: %d pages, %d MB", settings.MAX_PAGES_PER_DOCUMENT, settings.MAX_UPLOAD_SIZE_MB)
+    logger.info("Rendering resolution: %d DPI", settings.PDF_RENDER_DPI)
     logger.info(
-        "Caché Idempotente: %s (Max: %d docs, TTL: %ds)",
+        "Cache: %s (max %d documents, TTL %ds)",
         settings.CACHE_ENABLED,
         settings.CACHE_MAX_ENTRIES,
         settings.CACHE_TTL_SECONDS,
     )
-    logger.info("Métricas Prometheus: %s (/metrics)", settings.METRICS_ENABLED)
+    logger.info("Prometheus metrics: %s (/metrics)", settings.METRICS_ENABLED)
     if settings.is_gemini_configured:
-        logger.info("API Key de Google Gemini: Configurada [OK]")
+        logger.info("Google Gemini API key: set")
     if settings.is_openai_configured:
-        logger.info("API Key de OpenAI: Configurada [OK]")
+        logger.info("OpenAI API key: set")
     if not settings.is_llm_configured:
         logger.warning(
-            "No hay API Key configurada para el proveedor activo (%s)",
+            "No API key for the active provider (%s)",
             settings.get_provider_for_model(settings.OPENAI_MODEL),
         )
     logger.info("=========================================================")
 
     yield
 
-    logger.info("Iniciando apagado ordenado (graceful shutdown) de %s...", settings.PROJECT_NAME)
+    logger.info("Shutting down %s...", settings.PROJECT_NAME)
     await concurrency_guard.drain(timeout_seconds=float(settings.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS))
-    logger.info("Cierre completado. Recursos liberados con éxito.")
+    logger.info("Shutdown complete.")
 
 
 app = FastAPI(
@@ -67,12 +68,20 @@ app = FastAPI(
 )
 
 
-# ------------------------------------------------------------------------------
-# Observabilidad: Trazabilidad por Request-ID y Telemetría
-# ------------------------------------------------------------------------------
+def _route_template(request: Request) -> str:
+    """Path template of the matched route. The raw path would let any client create metric labels."""
+    matched = request.scope.get("endpoint")
+    for context in iter_route_contexts(app.routes):
+        route = context.original_route
+        # A mount, such as the static files, has an app and no endpoint.
+        if context.path and matched is getattr(route, "endpoint", getattr(route, "app", None)):
+            return context.path
+    return "unmatched"
+
+
 @app.middleware("http")
 async def telemetry_and_request_id_middleware(request: Request, call_next):
-    """Correlaciona cada petición con un X-Request-ID unívoco y mide la latencia para métricas."""
+    """Gives each request an X-Request-ID and measures its latency for the metrics."""
     request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
     set_request_id(request_id)
     start_time = time.perf_counter()
@@ -81,11 +90,11 @@ async def telemetry_and_request_id_middleware(request: Request, call_next):
         response: Response = await call_next(request)
     finally:
         duration = time.perf_counter() - start_time
-        # Si la respuesta existe, registrar en telemetría; si falló antes de responder, registrar 500
+        # Record 500 if the request failed before there was a response.
         status_code = getattr(locals().get("response"), "status_code", 500)
         telemetry_registry.record_request(
             method=request.method,
-            endpoint=request.url.path,
+            endpoint=_route_template(request),
             status_code=status_code,
             duration_seconds=duration,
         )
@@ -94,12 +103,9 @@ async def telemetry_and_request_id_middleware(request: Request, call_next):
     return response
 
 
-# ------------------------------------------------------------------------------
-# Hardening de Seguridad: Cabeceras HTTP de Protección
-# ------------------------------------------------------------------------------
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
-    """Inyecta cabeceras defensivas contra sniffing, clickjacking, inyecciones y fugas de contexto."""
+    """Adds headers against content sniffing, clickjacking, script injection and cross-origin leaks."""
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -123,9 +129,6 @@ async def add_security_headers(request: Request, call_next):
     return response
 
 
-# ------------------------------------------------------------------------------
-# Configuración de CORS Controlado
-# ------------------------------------------------------------------------------
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
@@ -134,18 +137,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Montaje de archivos estáticos (JS nativo, CSS)
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
-# Montaje de rutas web y rutas API
 app.include_router(web_router)
 app.include_router(api_router)
 
 
-# ------------------------------------------------------------------------------
-# Endpoints de Telemetría y Métricas (Prometheus & JSON)
-# ------------------------------------------------------------------------------
 @app.get(
     "/metrics",
     response_class=Response,

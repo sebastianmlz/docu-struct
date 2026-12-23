@@ -20,38 +20,27 @@ from docustruct.core.telemetry import telemetry_registry
 logger = logging.getLogger("docustruct.core.security")
 
 
-# =====================================================================
-# Excepciones de Dominio de Seguridad
-# =====================================================================
-
-
 class SecurityValidationError(Exception):
-    """Excepción base para fallos en las validaciones de seguridad."""
+    """Base error of the security checks."""
 
 
 class InvalidPDFMagicBytesError(SecurityValidationError):
-    """Lanzada cuando el contenido del archivo no inicia con la firma binaria de PDF."""
+    """The file does not have the PDF signature."""
 
 
 class ServerCapacityExceededError(SecurityValidationError):
-    """Lanzada cuando se supera el límite de concurrencia de procesamiento en memoria."""
-
-
-# =====================================================================
-# Validación de Archivos y Sanitización Forense
-# =====================================================================
+    """No processing slot is free, or the server is shutting down."""
 
 
 def validate_pdf_magic_bytes(pdf_bytes: bytes) -> None:
-    """Valida la firma mágica del archivo para garantizar que es un PDF legítimo.
+    """Checks that the file has the PDF signature.
 
-    Según la especificación ISO 32000-1 (Sección 7.5.2), el encabezado debe contener
-    los 5 caracteres '%PDF-' en las primeras líneas del archivo.
+    A PDF starts with '%PDF-' (ISO 32000-1, section 7.5.2). It is searched for in the first 1024 bytes,
+    to accept files with other bytes before the header.
     """
     if not pdf_bytes or len(pdf_bytes) < 5:
         raise InvalidPDFMagicBytesError("El archivo está vacío o es demasiado pequeño para ser un PDF válido.")
 
-    # Busca la firma mágica en los primeros 1024 bytes (tolerancia para comentarios de cabecera)
     header_chunk = pdf_bytes[:1024]
     if b"%PDF-" not in header_chunk:
         raise InvalidPDFMagicBytesError(
@@ -61,23 +50,21 @@ def validate_pdf_magic_bytes(pdf_bytes: bytes) -> None:
 
 
 def sanitize_filename(raw_filename: str | None) -> str:
-    """Sanitiza el nombre del archivo para neutralizar ataques de Path Traversal e Inyecciones.
+    """Reduces an uploaded file name to a safe one, against path traversal and injection.
 
-    Extrae únicamente el nombre base (sin directorios ni rutas relativas Unix o Windows),
-    remueve caracteres de control y normaliza a caracteres seguros.
+    Unix and Windows directories are removed. Only ASCII letters, digits, '_', '.' and '-' are kept,
+    and whitespace becomes '_'. The name is cut to 120 characters.
     """
     if not raw_filename or not raw_filename.strip():
         return "document.pdf"
 
-    # 1. Normalizar separadores de ruta Unix y Windows (/ y \) y eliminar barras finales
+    # Treat both kinds of path separator alike.
     normalized = raw_filename.replace("\\", "/").rstrip("/")
     base_name = normalized.rsplit("/", 1)[-1] if normalized else ""
 
-    # 2. Filtrar caracteres no seguros (mantener alfanuméricos, guiones, puntos y guiones bajos)
     clean_name = re.sub(r"[^\w\.\-\s]", "_", base_name, flags=re.ASCII)
     clean_name = re.sub(r"\s+", "_", clean_name).strip("._")
 
-    # 3. Limitar longitud máxima
     if len(clean_name) > 120:
         clean_name = clean_name[:120]
 
@@ -85,26 +72,23 @@ def sanitize_filename(raw_filename: str | None) -> str:
 
 
 def get_client_ip(request: Request) -> str:
-    """Obtiene la IP del cliente con soporte para cabeceras X-Forwarded-For (útil tras Nginx/Cloudflare en VPS)."""
-    forwarded_for = request.headers.get("X-Forwarded-For")
-    if forwarded_for:
-        # Tomar la primera IP de la cadena (la del cliente original)
-        return forwarded_for.split(",")[0].strip()
+    """Client IP for the rate limit: the connection address, unless CLIENT_IP_HEADER names a header."""
+    if settings.CLIENT_IP_HEADER:
+        # The nearest proxy adds the last value. The client can write all the others.
+        values = ",".join(request.headers.getlist(settings.CLIENT_IP_HEADER))
+        client_ip = values.rsplit(",", 1)[-1].strip()
+        if client_ip:
+            return client_ip
     if request.client and request.client.host:
         return request.client.host
     return "127.0.0.1"
 
 
-# =====================================================================
-# Rate Limiting Autónomo en Memoria (Sliding Window)
-# =====================================================================
-
-
 class InMemoryRateLimiter:
-    """Limitador de tasa de peticiones deslizante (Sliding Window) thread-safe en memoria.
+    """Sliding window rate limiter, thread-safe and in memory.
 
-    No requiere Redis y es ideal para instancias VPS individuales.
-    Realiza limpieza periódica de registros inactivos para prevenir fugas de memoria.
+    It needs no Redis, which suits a single server. Inactive keys are removed from time to time
+    so that memory does not grow.
     """
 
     def __init__(self, cleanup_interval_seconds: int = 300) -> None:
@@ -114,9 +98,9 @@ class InMemoryRateLimiter:
         self._last_cleanup = time.monotonic()
 
     def is_allowed(self, key: str, max_requests: int, window_seconds: int = 60) -> tuple[bool, int]:
-        """Comprueba si la clave (IP) tiene permitido realizar una nueva petición.
+        """Counts a request of `key` (an IP) if it is within the limit.
 
-        Retorna una tupla (permitido: bool, retry_after_segundos: int).
+        Returns (allowed, retry_after_seconds).
         """
         now = time.monotonic()
 
@@ -124,7 +108,6 @@ class InMemoryRateLimiter:
             self._maybe_cleanup(now)
 
             timestamps = self._requests.get(key, [])
-            # Filtrar marcas de tiempo fuera de la ventana deslizante
             valid_timestamps = [t for t in timestamps if now - t < window_seconds]
 
             if len(valid_timestamps) >= max_requests:
@@ -134,13 +117,12 @@ class InMemoryRateLimiter:
                 telemetry_registry.record_ratelimit_rejection()
                 return False, retry_after
 
-            # Registrar la petición actual
             valid_timestamps.append(now)
             self._requests[key] = valid_timestamps
             return True, 0
 
     def _maybe_cleanup(self, now: float) -> None:
-        """Purga entradas de IPs inactivas para mantener un tamaño de memoria acotado."""
+        """Removes the keys with no request in the last 300 seconds."""
         if now - self._last_cleanup < self._cleanup_interval:
             return
 
@@ -154,20 +136,13 @@ class InMemoryRateLimiter:
             self._requests.pop(key, None)
 
 
-# Instancia singleton del limitador en memoria
 rate_limiter = InMemoryRateLimiter()
 
 
-# =====================================================================
-# Control de Concurrencia en Memoria (Blindaje Anti-OOM y Graceful Shutdown)
-# =====================================================================
-
-
 class ConcurrencyGuard:
-    """Guardián de concurrencia basado en asyncio.Semaphore para proteger la memoria RAM del VPS.
+    """Limits the documents processed at once (MAX_CONCURRENT_JOBS), to protect the memory of the server.
 
-    Garantiza que no se procesen más documentos simultáneos de los permitidos por MAX_CONCURRENT_JOBS
-    y soporta drenado ordenado durante el apagado (graceful shutdown).
+    On shutdown, `drain` rejects new documents and waits for the running ones.
     """
 
     def __init__(self, max_slots: int | None = None) -> None:
@@ -184,7 +159,7 @@ class ConcurrencyGuard:
 
     @asynccontextmanager
     async def acquire_slot(self) -> AsyncIterator[None]:
-        """Adquiere una ranura de procesamiento de forma no bloqueante o con rechazo inmediato si está saturado."""
+        """Takes a processing slot without waiting: if none is free or the server is shutting down, it raises."""
         if self._is_shutting_down:
             telemetry_registry.record_concurrency_rejection()
             raise ServerCapacityExceededError(
@@ -193,11 +168,10 @@ class ConcurrencyGuard:
 
         sem = self._get_semaphore()
 
-        # Intentar adquirir inmediatamente la ranura de memoria
         if sem.locked():
             telemetry_registry.record_concurrency_rejection()
             logger.warning(
-                "Capacidad máxima de procesamiento alcanzada (%d ranuras ocupadas). Aplicando backpressure.",
+                "All %d processing slots are taken. Rejecting the document.",
                 self._max_slots,
             )
             raise ServerCapacityExceededError(
@@ -209,9 +183,7 @@ class ConcurrencyGuard:
         async with self._lock:
             self._active_count += 1
             telemetry_registry.set_active_concurrency(self._active_count)
-            logger.info(
-                "Ranura de procesamiento adquirida. Trabajos activos: %d/%d", self._active_count, self._max_slots
-            )
+            logger.info("Processing slot taken. Active jobs: %d/%d", self._active_count, self._max_slots)
 
         try:
             yield
@@ -220,24 +192,22 @@ class ConcurrencyGuard:
             async with self._lock:
                 self._active_count = max(0, self._active_count - 1)
                 telemetry_registry.set_active_concurrency(self._active_count)
-                logger.info(
-                    "Ranura de procesamiento liberada. Trabajos activos: %d/%d", self._active_count, self._max_slots
-                )
+                logger.info("Processing slot released. Active jobs: %d/%d", self._active_count, self._max_slots)
 
     async def drain(self, timeout_seconds: float = 15.0) -> bool:
-        """Detiene la aceptación de nuevos trabajos y espera a que los trabajos en curso finalicen."""
+        """Rejects new jobs and waits for the running ones. False if some still run at the timeout."""
         self._is_shutting_down = True
-        logger.info("Iniciando drenado de trabajos concurrentes para apagado ordenado. Timeout: %.1fs", timeout_seconds)
+        logger.info("Waiting for the running jobs before shutdown. Timeout: %.1fs", timeout_seconds)
         start = time.time()
         while self._active_count > 0 and (time.time() - start) < timeout_seconds:
             await asyncio.sleep(0.25)
 
         if self._active_count == 0:
-            logger.info("Drenado completado exitosamente. Cero trabajos activos en memoria.")
+            logger.info("All jobs finished.")
             return True
 
         logger.warning(
-            "Tiempo de drenado expirado. Cerrando con %d trabajos aún en vuelo.",
+            "Shutdown timeout reached with %d jobs still running.",
             self._active_count,
         )
         return False
@@ -251,5 +221,4 @@ class ConcurrencyGuard:
         return self._is_shutting_down
 
 
-# Instancia singleton del guardián de concurrencia
 concurrency_guard = ConcurrencyGuard()

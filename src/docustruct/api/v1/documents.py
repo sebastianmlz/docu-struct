@@ -58,11 +58,9 @@ async def process_document(
     response: Response,
     file: UploadFile = File(..., description="Archivo PDF a procesar (máximo 10 páginas)"),
 ) -> DocumentProcessResponse:
-    """Orquestador de procesamiento de extremo a extremo con hardening de seguridad."""
     start_time = time.perf_counter()
     document_id = str(uuid.uuid4())
 
-    # 1. Rate Limiting Autónomo por IP (Sliding Window en memoria)
     client_ip = get_client_ip(request)
     allowed, retry_after = rate_limiter.is_allowed(
         client_ip,
@@ -70,7 +68,7 @@ async def process_document(
         window_seconds=60,
     )
     if not allowed:
-        logger.warning("Límite de peticiones excedido para la IP '%s' en /process", client_ip)
+        logger.warning("Rate limit exceeded by IP '%s' on /process", client_ip)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=(
@@ -80,24 +78,20 @@ async def process_document(
             headers={"Retry-After": str(retry_after)},
         )
 
-    # 2. Sanitización Forense del Nombre de Archivo
     filename = sanitize_filename(file.filename)
-    logger.info(
-        "Solicitud autorizada para procesar archivo '%s' desde IP '%s' (ID: %s)", filename, client_ip, document_id
-    )
+    # Logs name the document by its ID: a file name can hold personal data.
+    logger.info("Processing request from IP '%s' (ID: %s)", client_ip, document_id)
 
-    # 3. Validación de Extensión
     if not filename.lower().endswith(".pdf"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Tipo de archivo inválido. Se requiere un archivo PDF (.pdf), pero se recibió '{filename}'.",
         )
 
-    # 4. Ingesta de bytes y validación de tamaño
     try:
         pdf_bytes = await file.read()
     except Exception as exc:
-        logger.exception("Error al leer el stream del archivo subido: %s", exc)
+        logger.exception("Could not read the uploaded file: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Error de lectura de archivo al procesar la carga HTTP.",
@@ -118,17 +112,15 @@ async def process_document(
             ),
         )
 
-    # 5. Validación de Magic Bytes (%PDF-)
     try:
         validate_pdf_magic_bytes(pdf_bytes)
     except InvalidPDFMagicBytesError as exc:
-        logger.warning("Firma binaria inválida en archivo '%s' (IP: %s): %s", filename, client_ip, exc)
+        logger.warning("Invalid PDF signature (ID: %s, IP: %s): %s", document_id, client_ip, exc)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
 
-    # 6. Verificación en Caché Idempotente en RAM (SHA-256)
     cache_key = document_cache.compute_cache_key(
         pdf_bytes=pdf_bytes,
         model_name=settings.OPENAI_MODEL,
@@ -146,27 +138,25 @@ async def process_document(
             f"Documento '{filename}' recuperado desde la caché idempotente (sin consumo de cuota LLM)."
         )
         telemetry_registry.record_document_processed(result_copy.metrics.total_pages_processed)
-        logger.info("Respuesta servida desde caché idempotente para '%s' en %.4fs", filename, elapsed_time)
+        logger.info("Served from the cache (ID: %s) in %.4fs", document_id, elapsed_time)
         return result_copy
 
     telemetry_registry.record_cache_miss()
     response.headers["X-Cache-Status"] = "MISS"
 
-    # 7. Pipeline de Ejecución con Control de Concurrencia (Anti-OOM) y Timeout Estricto
     async def _execute_analysis():
-        # A. Rasterización con pypdfium2 (Zero Disk I/O)
+        # Rendering with pypdfium2, in memory and in a thread so the event loop stays free.
         pdf_converter = PDFConverterService()
-        rendered_doc = pdf_converter.convert(pdf_bytes)
+        rendered_doc = await asyncio.to_thread(pdf_converter.convert, pdf_bytes)
 
-        # B. Inferencia Multimodal: Extracción concurrente de páginas (Anti-Bottleneck)
         vision_service = VisionExtractorService()
-        # Semáforo para controlar concurrencia de llamadas LLM por documento
+        # Limits the concurrent model calls of one document.
         page_sem = asyncio.Semaphore(settings.PAGE_EXTRACTION_CONCURRENCY)
 
         async def _extract_single_page(page):
             async with page_sem:
                 logger.info(
-                    "Enviando página %d/%d al modelo multimodal (concurrente)",
+                    "Sending page %d/%d to the model",
                     page.page_number,
                     rendered_doc.total_pages,
                 )
@@ -181,7 +171,6 @@ async def process_document(
         raw_extractions = await asyncio.gather(*[_extract_single_page(p) for p in rendered_doc.pages])
         page_extractions = sorted(raw_extractions, key=lambda p: p.page_number)
 
-        # C. Postprocesamiento y Reconciliación Determinista
         postprocessor = DocumentPostprocessor()
         unified_result = postprocessor.process(
             document_id=document_id,
@@ -205,25 +194,25 @@ async def process_document(
             headers={"Retry-After": "5"},
         ) from exc
     except TimeoutError as exc:
-        logger.error("Tiempo límite excedido al procesar '%s' (%ds)", filename, settings.DOCUMENT_TIMEOUT_SECONDS)
+        logger.error("Time limit exceeded (ID: %s, %ds)", document_id, settings.DOCUMENT_TIMEOUT_SECONDS)
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail=f"El procesamiento del documento superó el límite de seguridad de {settings.DOCUMENT_TIMEOUT_SECONDS}s.",
         ) from exc
     except (CorruptPDFError, EmptyPDFError, ExceededPageLimitError, PageDimensionExceededError) as exc:
-        logger.warning("Validación de PDF fallida para '%s': %s", filename, exc)
+        logger.warning("PDF validation failed (ID: %s): %s", document_id, exc)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
     except OpenAIConfigurationError as exc:
-        logger.error("Error de configuración de credenciales de IA: %s", exc)
+        logger.error("Model credentials are not configured: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
         ) from exc
     except ExtractionModelError as exc:
-        logger.error("Fallo durante la inferencia multimodal: %s", exc)
+        logger.error("Model extraction failed (ID: %s)", document_id)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=str(exc),
@@ -236,12 +225,7 @@ async def process_document(
         llm_model_used=settings.OPENAI_MODEL,
     )
 
-    logger.info(
-        "Documento '%s' procesado exitosamente en %.2f segundos (%d páginas)",
-        filename,
-        elapsed_time,
-        total_pages,
-    )
+    logger.info("Document processed (ID: %s) in %.2f seconds (%d pages)", document_id, elapsed_time, total_pages)
 
     final_response = DocumentProcessResponse(
         status=ProcessingStatus.SUCCESS,

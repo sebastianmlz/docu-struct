@@ -1,7 +1,7 @@
-"""Multimodal visual extraction service using LangChain LCEL and OpenAI GPT-4o.
+"""Extracts the blocks of a page image with a multimodal model, from Google Gemini or OpenAI.
 
-Implements declarative, deterministic chains with strict JSON Schema output contracts,
-rigorous prompt engineering for edge cases, and prompt-injection defense.
+A LangChain chain asks for structured output. The system prompt tells the model to treat the
+document as untrusted input.
 """
 
 import asyncio
@@ -10,6 +10,8 @@ import random
 import re
 from typing import Any
 
+import httpx2
+from langchain_core.exceptions import ModelError
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableLambda
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -26,46 +28,58 @@ from docustruct.schemas.document import (
 
 logger = logging.getLogger("docustruct.vision_extractor")
 
+# The Gemini client does not wrap the errors of its HTTP library.
+_TRANSPORT_ERRORS = (httpx2.TimeoutException, httpx2.NetworkError, httpx2.RemoteProtocolError)
 
-# =====================================================================
-# Excepciones de Dominio
-# =====================================================================
+
+def _is_retryable(exc: Exception) -> bool:
+    """Whether the same request may succeed later: rate limits, timeouts, network and server errors."""
+    if isinstance(exc, ModelError):
+        return exc.is_retryable
+    return isinstance(exc, _TRANSPORT_ERRORS)
+
+
+def _requested_wait(exc: Exception) -> float | None:
+    """The seconds the provider asks to wait, in its Retry-After header or in the text of its error."""
+    headers = getattr(getattr(exc, "response", None), "headers", None) or {}
+    header = headers.get("retry-after", "")
+    # The header can also hold a date, which is ignored.
+    if re.fullmatch(r"\d+(\.\d+)?", header):
+        return float(header)
+    # Google writes its retryDelay in the text.
+    match = re.search(r"retry\s*(?:in\s*|delay'?:\s*'?)(\d+(?:\.\d+)?)\s*s", str(exc).lower())
+    return float(match.group(1)) if match else None
 
 
 class VisionExtractionError(Exception):
-    """Excepción base para fallos durante la extracción multimodal."""
+    """Base error of the extraction."""
 
 
 class OpenAIConfigurationError(VisionExtractionError):
-    """Lanzada cuando la API Key requerida no está configurada."""
+    """The API key of the provider, Gemini or OpenAI, is not set."""
 
 
 class ExtractionModelError(VisionExtractionError):
-    """Lanzada cuando el modelo LLM o la cadena LCEL fallan."""
-
-
-# =====================================================================
-# Contexto Inter-Página para Reconstrucción Tabular
-# =====================================================================
+    """The model or the chain failed."""
 
 
 class PreviousPageContext(BaseModel):
-    """Contexto de la página inmediatamente anterior para resolver tablas partidas."""
+    """What the previous page left open, to resolve split tables."""
 
     previous_page_number: int = Field(ge=1)
     unclosed_tables: list[TablePayload] = Field(
         default_factory=list,
-        description="Tablas que quedaron abiertas o con 'has_subsequent_continuation=True' en la página previa.",
+        description=(
+            "Tables the previous page left open. The message to the model gives the ID and headers of each one."
+        ),
     )
     last_block_type: str | None = Field(
         default=None,
-        description="Tipo de bloque que cerró la página anterior (para detectar párrafos cortados).",
+        description=(
+            "Type of the block that ended the previous page. The message to the model names it unless it is 'table'."
+        ),
     )
 
-
-# =====================================================================
-# Prompt Exhaustivo de Especialidad Técnica (System & Instructions)
-# =====================================================================
 
 SYSTEM_INSTRUCTION_PROMPT = f"""Eres un Analista Forense de Documentos Heterogéneos y Especialista Senior en Extracción Estructurada de Datos de alta precisión.
 Tu misión es inspeccionar visualmente la imagen de la página provista y transformarla en una estructura JSON estrictamente tipada bajo el esquema provisto.
@@ -116,13 +130,8 @@ Tu misión es inspeccionar visualmente la imagen de la página provista y transf
 """
 
 
-# =====================================================================
-# Servicio de Inferencia Multimodal con LangChain LCEL
-# =====================================================================
-
-
 class VisionExtractorService:
-    """Orquestador de extracción multimodal basado en cadenas declarativas LCEL."""
+    """Extracts pages with the configured model, or with `llm_instance` when one is given."""
 
     def __init__(
         self,
@@ -137,27 +146,28 @@ class VisionExtractorService:
         self._custom_llm = llm_instance
 
     def _get_llm(self) -> Any:
-        """Instancia el cliente LLM multimodal (Google Gemini u OpenAI) con validación de seguridad."""
+        """Builds the client of the model's provider. Raises OpenAIConfigurationError if its key is missing."""
         if self._custom_llm is not None:
             return self._custom_llm
 
         provider = settings.get_provider_for_model(self.model_name)
 
-        # --- Proveedor 1: Google Gemini (AI Studio) ---
         if provider == "google":
             if not settings.is_gemini_configured:
                 raise OpenAIConfigurationError(
                     "La variable de entorno GEMINI_API_KEY (o GOOGLE_API_KEY) no está configurada o está vacía. "
                     "Configure su clave de Google AI Studio en el archivo .env."
                 )
-            logger.info("Inicializando ChatGoogleGenerativeAI con modelo '%s'", self.model_name)
+            logger.info("Creating ChatGoogleGenerativeAI with model '%s'", self.model_name)
             return ChatGoogleGenerativeAI(
                 model=self.model_name,
                 google_api_key=settings.effective_gemini_key,
                 temperature=self.temperature,
+                # Only `aextract_page` retries. For this client, 1 means a single attempt.
+                max_retries=1,
             )
 
-        # --- Proveedor 2: OpenAI (GPT-5.6-terra / GPT-4o) ---
+        # OpenAI, or a server compatible with its API.
         if not settings.is_openai_configured:
             raise OpenAIConfigurationError(
                 "La variable de entorno OPENAI_API_KEY no está configurada o está vacía. "
@@ -167,21 +177,22 @@ class VisionExtractorService:
         kwargs: dict[str, Any] = {
             "model": self.model_name,
             "api_key": settings.effective_openai_key,
-            "max_retries": 2,
+            # Only `aextract_page` retries.
+            "max_retries": 0,
             "timeout": settings.DOCUMENT_TIMEOUT_SECONDS,
         }
 
         if settings.OPENAI_BASE_URL:
             kwargs["base_url"] = settings.OPENAI_BASE_URL
-            logger.info("Conectando con endpoint local/personalizado OpenAI en: %s", settings.OPENAI_BASE_URL)
+            logger.info("Using the OpenAI-compatible endpoint at %s", settings.OPENAI_BASE_URL)
 
-        # Modelos con capacidad de razonamiento adaptativo (gpt-5.6-terra, o1, o3) aceptan reasoning_effort
+        # Reasoning models get reasoning_effort, when it is set, instead of temperature.
         is_reasoning_model = any(self.model_name.lower().startswith(prefix) for prefix in ("gpt-5", "o1", "o3", "o4"))
 
         if is_reasoning_model and self.reasoning_effort:
             kwargs["reasoning_effort"] = self.reasoning_effort
             logger.info(
-                "Inicializando modelo de razonamiento '%s' con reasoning_effort='%s'",
+                "Creating reasoning model '%s' with reasoning_effort='%s'",
                 self.model_name,
                 self.reasoning_effort,
             )
@@ -197,7 +208,7 @@ class VisionExtractorService:
         total_pages: int,
         context: PreviousPageContext | None = None,
     ) -> list[Any]:
-        """Ensambla los mensajes multimodales (System + Human con imagen Base64)."""
+        """The system prompt, and a message with the page image and what the previous page left open."""
         context_str = "No hay contexto previo (esta es la primera página o no hubo elementos continuados)."
         if context:
             if context.unclosed_tables:
@@ -244,7 +255,7 @@ class VisionExtractorService:
         ]
 
     def build_lcel_chain(self):
-        """Construye la cadena declarativa LCEL con Structured Output estricto."""
+        """A chain that builds the messages and asks the model for a PageExtraction."""
         llm = self._get_llm()
         structured_llm = llm.with_structured_output(PageExtraction)
 
@@ -269,11 +280,11 @@ class VisionExtractorService:
         context: PreviousPageContext | None = None,
         max_attempts: int = 4,
     ) -> PageExtraction:
-        """Ejecuta de forma asíncrona la extracción visual estructurada de una página con reintentos automáticos."""
+        """Extracts the blocks of one page. Transient model errors are retried, up to `max_attempts`."""
         for attempt in range(1, max_attempts + 1):
             try:
                 logger.info(
-                    "Iniciando inferencia multimodal asíncrona para página %d/%d (Intento %d/%d)",
+                    "Extracting page %d/%d (attempt %d/%d)",
                     page_number,
                     total_pages,
                     attempt,
@@ -290,17 +301,14 @@ class VisionExtractorService:
                     }
                 )
 
-                # Validar consistencia básica
                 if result.page_number != page_number:
                     logger.warning(
-                        "El modelo reportó page_number=%d diferente al solicitado=%d. Normalizando.",
-                        result.page_number,
-                        page_number,
+                        "The model answered another page number for page %d. Using the requested one.", page_number
                     )
                     result.page_number = page_number
 
                 logger.info(
-                    "Página %d/%d procesada con éxito. Bloques detectados: %d",
+                    "Page %d/%d extracted. Blocks: %d",
                     page_number,
                     total_pages,
                     len(result.blocks),
@@ -310,83 +318,41 @@ class VisionExtractorService:
             except OpenAIConfigurationError:
                 raise
             except Exception as exc:
-                err_str = str(exc).lower()
-                is_transient = any(
-                    term in err_str
-                    for term in (
-                        "503",
-                        "unavailable",
-                        "demand",
-                        "429",
-                        "rate",
-                        "overload",
-                        "timeout",
-                        "resource_exhausted",
-                    )
-                )
-
-                if is_transient and attempt < max_attempts:
+                # The text of the error can quote the document, so only its type is logged.
+                error_type = type(exc).__name__
+                if _is_retryable(exc) and attempt < max_attempts:
                     telemetry_registry.record_model_retry()
 
-                    # Verificar si el proveedor solicitó un tiempo de espera explícito (e.g. retryDelay de Google/OpenAI)
-                    retry_match = re.search(r"retry\s*(?:in\s*|delay'?:\s*'?)([\d\.]+)\s*s", err_str)
-                    if retry_match:
-                        retry_delay = float(retry_match.group(1)) + 1.0
-                        backoff = min(retry_delay, 60.0)
+                    requested_wait = _requested_wait(exc)
+                    if requested_wait is not None:
+                        backoff = min(requested_wait + 1.0, 60.0)
                     else:
                         base_backoff = (2**attempt) * 1.5
                         jitter = random.uniform(0.8, 1.2)  # noqa: S311 - retry jitter, not cryptography
                         backoff = round(base_backoff * jitter, 2)
 
                     logger.warning(
-                        "Respuesta transitoria del proveedor de IA en página %d (%s). Reintento %d/%d tras %.2fs...",
+                        "Transient model error on page %d (attempt %d/%d): %s. Retrying in %.2fs",
                         page_number,
-                        exc,
                         attempt,
                         max_attempts,
+                        error_type,
                         backoff,
                     )
                     await asyncio.sleep(backoff)
                     continue
 
-                logger.exception("Error crítico durante la extracción de la página %d: %s", page_number, exc)
+                logger.error(
+                    "Model extraction failed on page %d (attempt %d/%d): %s",
+                    page_number,
+                    attempt,
+                    max_attempts,
+                    error_type,
+                )
+                # `from None` keeps the text of the provider out of any traceback.
                 raise ExtractionModelError(
-                    f"Fallo durante la invocación del modelo multimodal en la página {page_number}: {exc}"
-                ) from exc
+                    f"No se pudo extraer la página {page_number} con el modelo multimodal."
+                ) from None
 
         # Every attempt returns, raises or retries, so the loop only ends here if it never ran.
         raise AssertionError("max_attempts must be at least 1")
-
-    def extract_page(
-        self,
-        image_base64_uri: str,
-        page_number: int,
-        total_pages: int,
-        context: PreviousPageContext | None = None,
-    ) -> PageExtraction:
-        """Versión sincrónica para tareas de procesamiento secuencial."""
-        try:
-            logger.info("Iniciando inferencia multimodal sincrónica para página %d/%d", page_number, total_pages)
-            chain = self.build_lcel_chain()
-
-            result: PageExtraction = chain.invoke(
-                {
-                    "image_base64_uri": image_base64_uri,
-                    "page_number": page_number,
-                    "total_pages": total_pages,
-                    "context": context,
-                }
-            )
-
-            if result.page_number != page_number:
-                result.page_number = page_number
-
-            return result
-
-        except OpenAIConfigurationError:
-            raise
-        except Exception as exc:
-            logger.exception("Error sincrónico en página %d: %s", page_number, exc)
-            raise ExtractionModelError(
-                f"Fallo durante la invocación sincrónica del modelo en la página {page_number}: {exc}"
-            ) from exc

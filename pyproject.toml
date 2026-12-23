@@ -6,6 +6,7 @@ license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.168.4",
+    "httpx2>=2.18.1",
     "jinja2>=3.1.6",
     "langchain-core>=1.9.6",
     "langchain-google-genai>=4.6.1",
@@ -29,6 +30,7 @@ dev = [
     "httpx>=0.29.0",
     "mypy>=2.5.0",
     "poethepoet>=0.49.0",
+    "prometheus-client>=0.27.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
@@ -61,6 +63,8 @@ warn_unused_ignores = true
 [tool.pydantic-mypy]
 # Keep the field types in the model constructors. The plugin default is Any.
 init_typed = true
+# A misspelled argument is an error.
+init_forbid_extra = true
 
 [[tool.mypy.overrides]]
 # It ships no type information.
@@ -80,7 +84,7 @@ source = ["docustruct"]
 type = "simple"
 
 [tool.poe.tasks]
-dev = { cmd = "uvicorn docustruct.main:app --reload", help = "Run the service at http://localhost:8000 with reload" }
+dev = { cmd = "uvicorn docustruct.main:app --reload --no-proxy-headers", help = "Run the service at http://localhost:8000 with reload" }
 lint = { cmd = "ruff check src tests", help = "Lint the code" }
 fmt = { sequence = [{ cmd = "ruff check --fix --exit-zero src tests" }, { cmd = "ruff format src tests" }], help = "Format and fix the code" }
 types = { cmd = "mypy", help = "Check the types" }

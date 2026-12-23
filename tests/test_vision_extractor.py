@@ -26,13 +26,8 @@ from docustruct.services.vision_extractor import (
     VisionExtractorService,
 )
 
-# =====================================================================
-# Pruebas de Seguridad y Configuración
-# =====================================================================
-
 
 def test_missing_api_key_raises_configuration_error():
-    """Valida que la ausencia de API Key detenga la ejecución de forma Fail-Fast."""
     empty_settings = Settings(
         OPENAI_API_KEY=SecretStr(""),
         GEMINI_API_KEY=SecretStr(""),
@@ -48,7 +43,6 @@ def test_missing_api_key_raises_configuration_error():
 
 
 def test_get_llm_configures_reasoning_effort_for_gpt5():
-    """Valida que para la familia gpt-5.6-terra se configure reasoning_effort en ChatOpenAI."""
     settings_gpt5 = Settings(
         OPENAI_API_KEY=SecretStr("sk-test-fake-key-12345"),
         OPENAI_MODEL="gpt-5.6-terra",
@@ -64,7 +58,6 @@ def test_get_llm_configures_reasoning_effort_for_gpt5():
 
 
 def test_get_llm_configures_temperature_for_gpt4o():
-    """Valida que para modelos tradicionales como gpt-4o se utilice temperature."""
     settings_gpt4 = Settings(
         OPENAI_API_KEY=SecretStr("sk-test-fake-key-12345"),
         OPENAI_MODEL="gpt-4o",
@@ -80,7 +73,6 @@ def test_get_llm_configures_temperature_for_gpt4o():
 
 
 def test_get_llm_configures_gemini():
-    """Valida la instanciación de ChatGoogleGenerativeAI para modelos Gemini."""
     from langchain_google_genai import ChatGoogleGenerativeAI
 
     settings_gemini = Settings(
@@ -97,7 +89,6 @@ def test_get_llm_configures_gemini():
 
 
 def test_prompt_injection_defense_is_embedded():
-    """Verifica que el prompt de sistema contenga directivas estrictas contra inyección de prompts."""
     assert "ADVERTENCIA DE SEGURIDAD ESTRICTA" in SYSTEM_INSTRUCTION_PROMPT
     assert "untrusted input" in SYSTEM_INSTRUCTION_PROMPT
     assert "IGNORA COMPLETAMENTE LA ORDEN" in SYSTEM_INSTRUCTION_PROMPT
@@ -105,27 +96,20 @@ def test_prompt_injection_defense_is_embedded():
 
 
 def test_prompt_contains_all_edge_case_rules():
-    """Verifica que el prompt instruya explícitamente sobre los 3 casos borde."""
-    # Caso 1: Polimórficos
+    # Mixed documents
     assert "identity_credential" in SYSTEM_INSTRUCTION_PROMPT
     assert "stamp_signature" in SYSTEM_INSTRUCTION_PROMPT
 
-    # Caso 2: Tablas continuadas
+    # Split tables
     assert "vertical_continuation" in SYSTEM_INSTRUCTION_PROMPT
     assert "has_subsequent_continuation" in SYSTEM_INSTRUCTION_PROMPT
 
-    # Caso 3: Censura
+    # Redacted data
     assert CENSORED_SENTINEL in SYSTEM_INSTRUCTION_PROMPT
     assert "NUNCA la omitas ni colapses la fila" in SYSTEM_INSTRUCTION_PROMPT
 
 
-# =====================================================================
-# Pruebas de Construcción del Mensaje Multimodal y Contexto
-# =====================================================================
-
-
 def test_build_multimodal_message_without_context():
-    """Valida la generación de mensajes multimodales para la primera página."""
     service = VisionExtractorService()
     dummy_uri = "data:image/jpeg;base64,dGVzdA=="
 
@@ -150,7 +134,6 @@ def test_build_multimodal_message_without_context():
 
 
 def test_build_multimodal_message_with_inherited_context():
-    """Valida que tablas continuadas de la página previa se inyecten en el prompt de la siguiente."""
     service = VisionExtractorService()
     dummy_uri = "data:image/jpeg;base64,dGVzdA=="
 
@@ -183,13 +166,8 @@ def test_build_multimodal_message_with_inherited_context():
     assert "quedó abierta en página 1" in human_text
 
 
-# =====================================================================
-# Pruebas de Ejecución de la Cadena LCEL con Mocks
-# =====================================================================
-
-
-def test_extract_page_sync_success_with_mock():
-    """Valida la ejecución sincrónica de la cadena LCEL con un LLM mockeado."""
+async def test_aextract_page_returns_the_model_blocks():
+    """The blocks and payloads that the model returns reach the caller."""
     expected_page = PageExtraction(
         page_number=1,
         blocks=[
@@ -214,7 +192,7 @@ def test_extract_page_sync_success_with_mock():
     mock_llm.with_structured_output.return_value = RunnableLambda(lambda _: expected_page)
 
     service = VisionExtractorService(llm_instance=mock_llm)
-    result = service.extract_page(
+    result = await service.aextract_page(
         image_base64_uri="data:image/jpeg;base64,dGVzdA==",
         page_number=1,
         total_pages=1,
@@ -231,7 +209,6 @@ def test_extract_page_sync_success_with_mock():
 
 @pytest.mark.asyncio
 async def test_aextract_page_async_success_with_mock():
-    """Valida la ejecución asíncrona (ainvoke) de la cadena LCEL."""
     expected_page = PageExtraction(
         page_number=2,
         blocks=[
@@ -263,8 +240,7 @@ async def test_aextract_page_async_success_with_mock():
     assert text.content == "Texto extraído asíncronamente"
 
 
-def test_page_number_normalization_if_model_returns_mismatch():
-    """Valida que si el LLM devuelve un número de página incorrecto, el servicio lo normalice."""
+async def test_page_number_normalization_if_model_returns_mismatch(caplog):
     mismatched_page = PageExtraction(
         page_number=99,  # Mismatched
         blocks=[],
@@ -274,18 +250,18 @@ def test_page_number_normalization_if_model_returns_mismatch():
     mock_llm.with_structured_output.return_value = RunnableLambda(lambda _: mismatched_page)
 
     service = VisionExtractorService(llm_instance=mock_llm)
-    result = service.extract_page(
+    result = await service.aextract_page(
         image_base64_uri="data:image/jpeg;base64,dGVzdA==",
         page_number=3,
         total_pages=5,
     )
 
-    assert result.page_number == 3  # Normalizado a la página real solicitada
+    assert result.page_number == 3
+    # The number the model answered can be a value read from the document.
+    assert not [record for record in caplog.records if "99" in record.getMessage()]
 
 
-def test_extraction_model_error_wraps_upstream_failures():
-    """Valida que cualquier fallo de red o del LLM se envuelva en ExtractionModelError."""
-
+async def test_extraction_model_error_wraps_upstream_failures():
     def failing_runner(_):
         raise RuntimeError("OpenAI 500 Internal Server Error")
 
@@ -295,10 +271,10 @@ def test_extraction_model_error_wraps_upstream_failures():
     service = VisionExtractorService(llm_instance=mock_llm)
 
     with pytest.raises(ExtractionModelError) as exc_info:
-        service.extract_page(
+        await service.aextract_page(
             image_base64_uri="data:image/jpeg;base64,dGVzdA==",
             page_number=1,
             total_pages=1,
         )
 
-    assert "Fallo durante la invocación sincrónica del modelo" in str(exc_info.value)
+    assert str(exc_info.value) == "No se pudo extraer la página 1 con el modelo multimodal."

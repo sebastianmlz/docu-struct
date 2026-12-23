@@ -7,7 +7,7 @@ I built it for scanned documents that mix several things: for example, an offici
 ## How it works
 
 1. **PDF to images.** Each page is converted to an image at 150 DPI with `pypdfium2`, in memory, without writing files to disk.
-2. **Extraction.** Each page is sent to a multimodal model (Gemini or OpenAI) through LangChain. The model returns the blocks on the page, and the response is validated with Pydantic models. Temporary API errors are retried up to 4 times.
+2. **Extraction.** Each page is sent to a multimodal model (Gemini or OpenAI) through LangChain. The model returns the blocks on the page, and the response is validated with Pydantic models. Each page gets up to 4 attempts. Only rate limits, timeouts, network errors and server errors are retried.
 3. **Joining tables.** A Python step, without the LLM, joins the tables that were split across pages or blocks:
    - Rows with the same headers, in any order, are placed under their column names. Headers are compared by whole words, ignoring case and accents. Currency symbols, `%` and `#` count as words.
    - Rows without headers are added by position, only if the number of columns matches, the model saw that the table goes on and the part before them kept the same columns in the same order.
@@ -89,6 +89,8 @@ The service accepts files from anyone, so:
 - Pages with excessive dimensions are rejected.
 - There is a limit on requests per IP, on documents processed at once and on the time per document (600 seconds by default).
 - The Docker image runs as a non-root user.
+
+The limit per IP uses the address of the connection and ignores headers such as `X-Forwarded-For`, which any client can write. Behind a reverse proxy, that address is the proxy's, so all clients share one limit. In that case, set `CLIENT_IP_HEADER` to the header that your proxy sets, for example `X-Forwarded-For`, `X-Real-IP` or `CF-Connecting-IP`. If the header holds a list, the service uses the last value, which the nearest proxy added. If the header is missing or empty, it uses the address of the connection. Set it only when every request comes through that proxy. Uvicorn runs with `--no-proxy-headers`, so this setting is the only one that decides.
 
 ## Tests and CI
 

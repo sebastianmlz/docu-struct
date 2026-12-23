@@ -3,6 +3,7 @@
 import json
 import logging
 
+import pytest
 from fastapi.testclient import TestClient
 
 from docustruct.core.logging import (
@@ -18,7 +19,6 @@ client = TestClient(app)
 
 
 def test_request_id_context_and_filter():
-    """Valida la inyección del request_id en ContextVar y su filtro de logging."""
     set_request_id("test-corr-uuid-456")
     assert get_request_id() == "test-corr-uuid-456"
 
@@ -37,7 +37,6 @@ def test_request_id_context_and_filter():
 
 
 def test_structured_json_formatter():
-    """Valida que StructuredJSONFormatter genere un JSON parseable con los campos obligatorios."""
     set_request_id("req-json-abc")
     formatter = StructuredJSONFormatter()
 
@@ -64,7 +63,6 @@ def test_structured_json_formatter():
 
 
 def test_structured_json_formatter_with_exception():
-    """Valida la inclusión de tracebacks en el payload JSON estructurado."""
     formatter = StructuredJSONFormatter()
     try:
         raise ValueError("Error forzado de prueba")
@@ -88,7 +86,7 @@ def test_structured_json_formatter_with_exception():
 
 
 def test_x_request_id_in_http_response_headers():
-    """Valida que cada respuesta HTTP contenga la cabecera X-Request-ID generada automáticamente."""
+    """The server creates the ID when the client sends none."""
     response = client.get("/api/v1/health")
     assert response.status_code == 200
     assert "x-request-id" in response.headers
@@ -96,7 +94,6 @@ def test_x_request_id_in_http_response_headers():
 
 
 def test_custom_x_request_id_is_preserved_and_propagated():
-    """Valida que si el cliente envía su propio X-Request-ID, el servidor lo preserve y lo devuelva."""
     custom_id = "client-trace-777-abc"
     response = client.get("/api/v1/health", headers={"X-Request-ID": custom_id})
     assert response.status_code == 200
@@ -104,7 +101,6 @@ def test_custom_x_request_id_is_preserved_and_propagated():
 
 
 def test_structured_json_formatter_with_extra_fields():
-    """Valida que los campos extra arbitrarios se incluyan en el payload JSON."""
     formatter = StructuredJSONFormatter()
     record = logging.LogRecord(
         name="docustruct.extra",
@@ -126,7 +122,6 @@ def test_structured_json_formatter_with_extra_fields():
 
 
 def test_setup_logging_json_mode_and_console_mode():
-    """Valida que setup_logging configure correctamente los handlers en modo JSON y texto."""
     from unittest.mock import patch
 
     from docustruct.core.config import settings
@@ -142,3 +137,15 @@ def test_setup_logging_json_mode_and_console_mode():
         root = logging.getLogger()
         assert len(root.handlers) == 1
         assert not isinstance(root.handlers[0].formatter, StructuredJSONFormatter)
+
+
+@pytest.mark.parametrize(("debug", "level"), [(True, logging.DEBUG), (False, logging.INFO)])
+def test_setup_logging_keeps_library_logs_at_warning(monkeypatch, restore_logging, debug, level):
+    monkeypatch.setattr("docustruct.core.config.settings.DEBUG", debug)
+
+    setup_logging()
+
+    assert logging.getLogger("docustruct.api.documents").getEffectiveLevel() == level
+    # At DEBUG these print requests and responses, which hold document content.
+    for name in ("openai._base_client", "httpcore2", "google_genai._api_client", "langchain_google_genai"):
+        assert logging.getLogger(name).getEffectiveLevel() == logging.WARNING
