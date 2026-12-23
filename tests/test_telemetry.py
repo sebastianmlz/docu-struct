@@ -1,12 +1,40 @@
 """Unit tests for the in-memory telemetry and Prometheus metrics collector."""
 
+from unittest.mock import AsyncMock
+
 from fastapi.testclient import TestClient
 from prometheus_client.parser import text_string_to_metric_families
 
-from docustruct.core.telemetry import LATENCY_BUCKETS, InMemoryMetricsRegistry
+from docustruct.core.telemetry import LATENCY_BUCKETS, InMemoryMetricsRegistry, telemetry_registry
 from docustruct.main import app
+from docustruct.schemas.document import PageExtraction
+from docustruct.services.vision_extractor import ExtractionModelError, VisionExtractorService
+from tests.test_api import create_synthetic_pdf
 
 client = TestClient(app)
+
+
+def test_cache_hit_does_not_count_pages_twice(monkeypatch):
+    extract = AsyncMock(side_effect=[PageExtraction(page_number=i, blocks=[]) for i in (1, 2)])
+    monkeypatch.setattr(VisionExtractorService, "aextract_page", extract)
+    files = {"file": ("synthetic.pdf", create_synthetic_pdf(2), "application/pdf")}
+    before = telemetry_registry.to_json()
+    for status in ("MISS", "HIT"):
+        response = client.post("/api/v1/documents/process", files=files)
+        assert response.status_code == 200
+        assert response.headers["X-Cache-Status"] == status
+        assert telemetry_registry.to_json()["total_pages_rasterized"] == before["total_pages_rasterized"] + 2
+    assert telemetry_registry.to_json()["total_documents_processed"] == before["total_documents_processed"] + 2
+
+
+def test_extraction_failure_still_counts_rendered_pages(monkeypatch):
+    monkeypatch.setattr(VisionExtractorService, "aextract_page", AsyncMock(side_effect=ExtractionModelError("failed")))
+    files = {"file": ("synthetic.pdf", create_synthetic_pdf(2), "application/pdf")}
+    before = telemetry_registry.to_json()
+    response = client.post("/api/v1/documents/process", files=files)
+    assert response.status_code == 502
+    assert telemetry_registry.to_json()["total_pages_rasterized"] == before["total_pages_rasterized"] + 2
+    assert telemetry_registry.to_json()["total_documents_processed"] == before["total_documents_processed"]
 
 
 def test_telemetry_registry_record_methods():
@@ -15,7 +43,9 @@ def test_telemetry_registry_record_methods():
     reg.record_request("POST", "/api/v1/documents/process", 200, 0.45)
     reg.record_request("GET", "/api/v1/health", 200, 0.01)
     reg.set_active_concurrency(2)
-    reg.record_document_processed(pages_count=4)
+    for _ in range(4):
+        reg.record_page_rasterized()
+    reg.record_document_processed()
     reg.record_cache_hit()
     reg.record_cache_miss()
     reg.record_ratelimit_rejection()

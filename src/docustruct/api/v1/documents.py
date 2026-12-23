@@ -137,7 +137,7 @@ async def process_document(
         result_copy.message = (
             f"Documento '{filename}' recuperado desde la caché idempotente (sin consumo de cuota LLM)."
         )
-        telemetry_registry.record_document_processed(result_copy.metrics.total_pages_processed)
+        telemetry_registry.record_document_processed()
         logger.info("Served from the cache (ID: %s) in %.4fs", document_id, elapsed_time)
         return result_copy
 
@@ -234,7 +234,7 @@ async def process_document(
         metrics=metrics,
     )
 
-    telemetry_registry.record_document_processed(total_pages)
+    telemetry_registry.record_document_processed()
     document_cache.set(cache_key, final_response)
 
     return final_response
