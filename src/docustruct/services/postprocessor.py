@@ -13,7 +13,6 @@ from docustruct.schemas.document import (
     IdentityCredentialPayload,
     PageExtraction,
     StampSignaturePayload,
-    TablePayload,
 )
 from docustruct.services.table_joiner import join_tables
 
@@ -45,7 +44,7 @@ class DocumentPostprocessor:
         global_metadata = self._extract_global_metadata(pages)
 
         # 5. Censored content
-        has_censored = self._detect_document_censorship(pages, unified_tables)
+        has_censored = self._detect_document_censorship(pages)
 
         result = DocumentExtractionResult(
             document_id=document_id,
@@ -72,19 +71,21 @@ class DocumentPostprocessor:
 
     @staticmethod
     def _extract_credentials(pages: list[PageExtraction]) -> list[IdentityCredentialPayload]:
-        """Collects the credentials of the document, without duplicates."""
+        """Collects the credentials of the document, without duplicates.
+
+        A card whose number and name are both missing, blank or covered is always kept.
+        """
         credentials: list[IdentityCredentialPayload] = []
-        seen_keys: set[str] = set()
+        seen_keys: set[tuple[str, str]] = set()
 
         for page in pages:
             for block in page.blocks:
                 if block.block_type == BlockType.IDENTITY_CREDENTIAL and block.credential_data is not None:
                     cred = block.credential_data
-                    dedup_key = f"{cred.id_number or ''}-{cred.full_name or ''}".strip().lower()
-                    if dedup_key and dedup_key not in seen_keys:
-                        seen_keys.add(dedup_key)
-                        credentials.append(cred)
-                    elif not dedup_key:
+                    key = ((cred.id_number or "").strip().lower(), (cred.full_name or "").strip().lower())
+                    comparable = any(value and CENSORED_SENTINEL.lower() not in value for value in key)
+                    if not comparable or key not in seen_keys:
+                        seen_keys.add(key)
                         credentials.append(cred)
 
         return credentials
@@ -113,28 +114,19 @@ class DocumentPostprocessor:
         return HeaderMetadataPayload()
 
     @staticmethod
-    def _detect_document_censorship(
-        pages: list[PageExtraction],
-        tables: list[TablePayload],
-    ) -> bool:
-        """True if any block or table has censored or crossed out content."""
-        # 1. Cells of the joined tables
-        for table in tables:
-            for row in table.rows:
-                for cell in row:
-                    if cell is not None and CENSORED_SENTINEL in cell:
-                        return True
-
-        # 2. Blocks
+    def _detect_document_censorship(pages: list[PageExtraction]) -> bool:
+        """True if any page has the censorship marker, a censorship flag or a redaction notice."""
         for page in pages:
+            # The model writes these notices in Spanish
+            notices = " ".join(page.visual_anomalies).lower()
+            if CENSORED_SENTINEL in page.model_dump_json() or any(
+                term in notices for term in ("tachad", "censor", "censur", "bloquead")
+            ):
+                return True
             for block in page.blocks:
-                if block.credential_data and block.credential_data.is_censored:
+                if (block.credential_data and block.credential_data.is_censored) or (
+                    block.text_data and block.text_data.contains_censored_content
+                ):
                     return True
-                if block.text_data and block.text_data.contains_censored_content:
-                    return True
-                # Visual anomalies reported by the model, which writes them in Spanish
-                for anomaly in page.visual_anomalies:
-                    if any(term in anomaly.lower() for term in ["tachad", "censor", "bloquead"]):
-                        return True
 
         return False
