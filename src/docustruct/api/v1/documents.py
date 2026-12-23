@@ -160,16 +160,21 @@ async def process_document(
                     page.page_number,
                     rendered_doc.total_pages,
                 )
-                return await vision_service.aextract_page(
-                    image_base64_uri=page.image_base64_uri,
-                    page_number=page.page_number,
-                    total_pages=rendered_doc.total_pages,
-                    context=None,
-                    max_attempts=4,
-                )
+                try:
+                    return await vision_service.aextract_page(
+                        image_base64_uri=page.image_base64_uri,
+                        page_number=page.page_number,
+                        total_pages=rendered_doc.total_pages,
+                        context=None,
+                        max_attempts=4,
+                    )
+                except ExtractionModelError:
+                    return None
 
         raw_extractions = await asyncio.gather(*[_extract_single_page(p) for p in rendered_doc.pages])
-        page_extractions = sorted(raw_extractions, key=lambda p: p.page_number)
+        page_extractions = [result for result in raw_extractions if result is not None]
+        if not page_extractions:
+            raise ExtractionModelError("No se pudo extraer ninguna página con el modelo multimodal.")
 
         postprocessor = DocumentPostprocessor()
         unified_result = postprocessor.process(
@@ -178,11 +183,14 @@ async def process_document(
             pages=page_extractions,
         )
 
-        return rendered_doc.total_pages, unified_result
+        unified_result.failed_pages = [
+            page.page_number for page, result in zip(rendered_doc.pages, raw_extractions, strict=True) if result is None
+        ]
+        return unified_result
 
     try:
         async with concurrency_guard.acquire_slot():
-            total_pages, unified_result = await asyncio.wait_for(
+            unified_result = await asyncio.wait_for(
                 _execute_analysis(),
                 timeout=settings.DOCUMENT_TIMEOUT_SECONDS,
             )
@@ -219,6 +227,7 @@ async def process_document(
         ) from exc
 
     elapsed_time = time.perf_counter() - start_time
+    total_pages = unified_result.total_pages
     metrics = ProcessingMetrics(
         total_pages_processed=total_pages,
         duration_seconds=round(elapsed_time, 2),
@@ -227,14 +236,20 @@ async def process_document(
 
     logger.info("Document processed (ID: %s) in %.2f seconds (%d pages)", document_id, elapsed_time, total_pages)
 
+    partial = bool(unified_result.failed_pages)
     final_response = DocumentProcessResponse(
-        status=ProcessingStatus.SUCCESS,
-        message=f"Documento '{filename}' analizado y estructurado con éxito.",
+        status=ProcessingStatus.PARTIAL_SUCCESS if partial else ProcessingStatus.SUCCESS,
+        message=(
+            f"Documento '{filename}' procesado parcialmente."
+            if partial
+            else f"Documento '{filename}' analizado y estructurado con éxito."
+        ),
         data=unified_result,
         metrics=metrics,
     )
 
     telemetry_registry.record_document_processed()
-    document_cache.set(cache_key, final_response)
+    if not partial:
+        document_cache.set(cache_key, final_response)
 
     return final_response

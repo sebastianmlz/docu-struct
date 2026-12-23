@@ -245,7 +245,8 @@ class DocumentExtractionResult(BaseModel):
 
     document_id: str = Field(description="Unique identifier of the process or hash of the file.")
     filename: str = Field(description="Original name of the processed PDF file.")
-    total_pages: int = Field(ge=1, description="Number of processed pages.")
+    total_pages: int = Field(ge=1, description="Number of successfully extracted pages.")
+    failed_pages: list[int] = Field(default_factory=list, description="Original page numbers that failed extraction.")
     global_metadata: HeaderMetadataPayload = Field(
         default_factory=HeaderMetadataPayload,
         description="Metadata of the whole document.",
