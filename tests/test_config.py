@@ -3,9 +3,12 @@
 from docustruct.core.config import Settings
 
 
-def test_default_settings_loaded():
+def test_default_settings_loaded(monkeypatch):
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    monkeypatch.delenv("PDF_RENDER_DPI", raising=False)
     settings = Settings(_env_file=None)
     assert settings.PROJECT_NAME == "DocuStruct - Heterogeneous Document Analyzer"
+    assert settings.OPENAI_MODEL == "gemini-3.5-flash-lite"
     assert settings.PDF_RENDER_DPI == 150
     assert settings.MAX_UPLOAD_SIZE_MB == 25
     assert settings.max_upload_size_bytes == 25 * 1024 * 1024
@@ -18,7 +21,7 @@ def test_test_settings_fixture(test_settings: Settings):
 
 
 def test_provider_resolution_for_different_models():
-    """Valida la resolución automática de proveedor según el modelo."""
+    """Resolve each provider from its model name."""
     s = Settings(_env_file=None)
     assert s.get_provider_for_model("gemini-3.8-flash") == "google"
     assert s.get_provider_for_model("gpt-5.6-terra") == "openai"

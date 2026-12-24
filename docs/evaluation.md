@@ -64,6 +64,47 @@ choose a fresh run name. Results can vary.
 uv run python -m scripts.evaluate --run gemini-clean-repeat --max-calls 7
 ```
 
+## Choosing extraction defaults
+
+We used ten calls on the same two-page synthetic scan (`split`). Each variant changed one
+setting from the baseline. The context variant sent page 1 again as a reference when extracting
+page 2. The links open the aggregate reports. Join counts show correct and false joins.
+
+| Run | Gemini model | DPI | Previous page | Calls | Pages | Raw cells | Unified cells | Correct joins | False joins |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Baseline](results/issue15-split-baseline.json) | 3.5 Flash Lite | 150 | No | 2 | 2/2 | 42/42 | 39/39 | 1 | 0 |
+| [Context](results/issue15-split-context.json) | 3.5 Flash Lite | 150 | Yes | 2 | 2/2 | 42/42 | 39/39 | 1 | 0 |
+| [Resolution](results/issue15-split-100dpi.json) | 3.5 Flash Lite | 100 | No | 3 | 2/2 | 42/42 | 39/39 | 1 | 0 |
+| [Model](results/issue15-split-flash.json) | 3.8 Flash | 150 | No | 3 | 1/2 | — | — | — | — |
+
+The 100 DPI run recovered after one failed call on page 1. Both attempts at page 2 failed
+with 3.8 Flash, so its report contains only the postprocessing control. A separate offline
+check of the saved first pages against the answer found 30/30 raw cells correct for both
+models at 150 DPI. This partial comparison cannot rank their full-document accuracy.
+
+We chose `gemini-3.5-flash-lite` at 150 DPI with one image per call. This setting completed
+both the scan and the seven clean pages above. Including the previous image gave the same
+scores. Rendering at 100 DPI reduced the combined size of the two image data URIs by about
+45%, but we tested that resolution on only one scan. These runs cannot establish why calls
+failed or predict performance on real documents.
+
+### Repeat the comparison
+
+Use [the comparison runner](https://github.com/sebastianmlz/docu-struct/tree/c6437f12b18eccb00382e28fc0c81b46ab8ab616)
+for the experimental `--previous-page` option and the original prompt. From that revision,
+run these commands with a configured Gemini key and fresh run names.
+
+```sh
+uv run python -m scripts.evaluate --scan --case split --model gemini-3.5-flash-lite --dpi 150 --run base --max-calls 2
+uv run python -m scripts.evaluate --scan --case split --model gemini-3.5-flash-lite --dpi 150 \
+  --run ref --max-calls 2 --previous-page
+uv run python -m scripts.evaluate --scan --case split --model gemini-3.5-flash-lite --dpi 100 --run low --max-calls 2
+uv run python -m scripts.evaluate --scan --case split --model gemini-3.8-flash --dpi 150 --run flash --max-calls 2
+```
+
+For the two incomplete runs (`low` and `flash`), we repeated each command with the same
+run name and `--max-calls 3`. That allowed one additional attempt per run.
+
 ## Counts
 
 Sum counts across documents before dividing. A zero denominator means the metric does not apply.

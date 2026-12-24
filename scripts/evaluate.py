@@ -9,9 +9,9 @@ from collections import Counter
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, HttpUrl, ValidationError
+from pydantic import BaseModel, HttpUrl, TypeAdapter, ValidationError
 
-from docustruct.core.config import settings
+from docustruct.core.config import Settings, settings
 from docustruct.schemas.document import DocumentExtractionResult, PageExtraction
 from docustruct.services.pdf_converter import PDFConverterService
 from docustruct.services.postprocessor import DocumentPostprocessor
@@ -105,10 +105,15 @@ def report(documents: list[DocumentExtractionResult], state: Checkpoint, limit: 
     }
 
 
+def valid_model_id(model: str) -> bool:
+    return bool(model) and model.isprintable() and not any(char.isspace() for char in model)
+
+
 def model_settings(extractor: VisionExtractorService) -> dict[str, object]:
     model = extractor.model_name
     provider = settings.get_provider_for_model(model)
-    if not model.strip() or provider not in {"google", "openai"} or not settings.is_llm_configured:
+    available = settings.is_gemini_configured if provider == "google" else settings.is_openai_configured
+    if not valid_model_id(model) or provider not in {"google", "openai"} or not available:
         raise OpenAIConfigurationError("Missing or invalid model configuration.")
     url = settings.OPENAI_BASE_URL
     if provider == "openai" and url:
@@ -139,13 +144,13 @@ def model_settings(extractor: VisionExtractorService) -> dict[str, object]:
 
 async def extract(
     extractor: VisionExtractorService,
+    converter: PDFConverterService,
     documents: list[DocumentExtractionResult],
     pdfs: dict[str, bytes],
     state: Checkpoint,
     path: Path,
     limit: int,
 ) -> None:
-    converter = PDFConverterService()
     for case in documents:
         if len(state.attempts) >= limit:
             return
@@ -175,7 +180,15 @@ async def extract(
             save(path, state.model_dump(mode="json"))
 
 
-async def evaluate(run: str, scan: bool, limit: int) -> Path:
+async def evaluate(
+    run: str,
+    scan: bool,
+    limit: int,
+    *,
+    model: str | None = None,
+    dpi: int | None = None,
+    case_id: str | None = None,
+) -> Path:
     documents = cases()
     output = Path("docs/results") / f"{run}.json"
     identity: dict[str, object] = {
@@ -184,6 +197,21 @@ async def evaluate(run: str, scan: bool, limit: int) -> Path:
         "scan": scan,
         "mode": "live" if limit else "control",
     }
+    if model is not None and not valid_model_id(model):
+        raise argparse.ArgumentTypeError(
+            "--model requires a nonempty model ID without whitespace or control characters."
+        )
+    if case_id is not None:
+        by_id = {case.document_id: case for case in documents}
+        if case_id not in by_id:
+            raise argparse.ArgumentTypeError(f"--case must be one of {', '.join(by_id)}.")
+        documents = [by_id[case_id]]
+        identity["case"] = case_id
+    if dpi is not None:
+        try:
+            dpi = TypeAdapter(Settings.model_fields["PDF_RENDER_DPI"].rebuild_annotation()).validate_python(dpi)
+        except ValidationError:
+            raise argparse.ArgumentTypeError("--dpi must be between 72 and 300.") from None
     path = Path("tmp/evaluation") / f"{run}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     lock = path.with_suffix(".lock")
@@ -197,7 +225,8 @@ async def evaluate(run: str, scan: bool, limit: int) -> Path:
             save(output, report(documents, Checkpoint(identity=identity, endpoint="", attempts=[], pages={}), limit))
             return output
 
-        extractor = VisionExtractorService()
+        converter = PDFConverterService(dpi=dpi)
+        extractor = VisionExtractorService(model_name=model)
         identity.update(model_settings(extractor))
         pdfs = {case.document_id: pdf_bytes(case, scan) for case in documents}
         digest = hashlib.sha256()
@@ -206,7 +235,8 @@ async def evaluate(run: str, scan: bool, limit: int) -> Path:
             digest.update(pdfs[case.document_id])
         identity.update(
             dataset_sha256=digest.hexdigest(),
-            dpi=settings.PDF_RENDER_DPI,
+            dpi=converter.dpi,
+            previous_page=False,
             max_pages=settings.MAX_PAGES_PER_DOCUMENT,
             max_dimension=settings.MAX_PAGE_DIMENSION_POINTS,
             max_attempts=1,
@@ -215,6 +245,7 @@ async def evaluate(run: str, scan: bool, limit: int) -> Path:
         endpoint = hashlib.sha256((settings.OPENAI_BASE_URL or "").encode()).hexdigest()
         if path.exists():
             state = Checkpoint.model_validate_json(path.read_bytes())
+            state.identity.setdefault("previous_page", False)
             keys = {f"{case.document_id}/{page.page_number}" for case in documents for page in case.pages}
             if not state.pages.keys() <= set(state.attempts) <= keys:
                 raise ValueError("Invalid checkpoint page history.")
@@ -228,7 +259,7 @@ async def evaluate(run: str, scan: bool, limit: int) -> Path:
             state = Checkpoint(identity=identity, endpoint=endpoint, attempts=[], pages={})
         save(path, state.model_dump(mode="json"))
         try:
-            await extract(extractor, documents, pdfs, state, path, limit)
+            await extract(extractor, converter, documents, pdfs, state, path, limit)
         finally:
             save(output, report(documents, state, limit))
     finally:
@@ -242,6 +273,9 @@ def main() -> None:
     mode.add_argument("--control-only", action="store_true", help="Score only known pages, without a model")
     mode.add_argument("--max-calls", type=int, help="Enable live extraction with a cumulative page attempt limit")
     parser.add_argument("--scan", action="store_true", help="Use synthetic scans")
+    parser.add_argument("--case", help="Evaluate only this synthetic document ID")
+    parser.add_argument("--model", help="Override the extraction model for this run")
+    parser.add_argument("--dpi", type=int, help="Override the rendering resolution for this run")
     parser.add_argument("--run", help="Report and checkpoint name")
     args = parser.parse_args()
     run = args.run if args.run is not None else "live" if args.max_calls else "control"
@@ -249,8 +283,21 @@ def main() -> None:
         parser.error("Use a short lowercase run name with letters, numbers, hyphens or underscores.")
     if args.max_calls is not None and args.max_calls <= 0:
         parser.error("--max-calls must be positive.")
+    if not args.max_calls and (args.model is not None or args.dpi is not None):
+        parser.error("--model and --dpi require --max-calls.")
     try:
-        output = asyncio.run(evaluate(run, args.scan, args.max_calls or 0))
+        output = asyncio.run(
+            evaluate(
+                run,
+                args.scan,
+                args.max_calls or 0,
+                model=args.model,
+                dpi=args.dpi,
+                case_id=args.case,
+            )
+        )
+    except argparse.ArgumentTypeError as error:
+        parser.error(str(error))
     except OpenAIConfigurationError:
         parser.error("Check the model, provider, endpoint and API key before running live extraction.")
     except (ValidationError, json.JSONDecodeError):

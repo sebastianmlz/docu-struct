@@ -60,6 +60,7 @@ def test_resume_and_report(extractor: AsyncMock) -> None:
     assert result["calls"] == extractor.await_count == 7
     assert result["model"] == "test-model"
     assert result["dpi"] == 72
+    assert result["previous_page"] is False
     assert result["coverage"] == {
         "successful_pages": 7,
         "total_pages": 7,
@@ -69,6 +70,7 @@ def test_resume_and_report(extractor: AsyncMock) -> None:
     }
     for call in extractor.await_args_list:
         assert call.kwargs["max_attempts"] == 1
+        assert set(call.kwargs) == {"image_base64_uri", "page_number", "total_pages", "max_attempts"}
         assert call.kwargs["image_base64_uri"].startswith("data:image/jpeg;base64,")
     assert result["totals"]["model"]["cells_total"] == 87
     assert result["totals"]["end_to_end"]["cells_total"] == 81
@@ -78,6 +80,107 @@ def test_resume_and_report(extractor: AsyncMock) -> None:
     for text in ("Robin Example", "private.invalid", "Inventory", "base64"):
         assert text not in json.dumps(result)
     assert run("--max-calls", "7") == result
+
+
+def test_single_case_limits_coverage_and_resume(extractor: AsyncMock) -> None:
+    result = run("--case", "split", "--max-calls", "7")
+    assert result["case"] == "split"
+    assert list(result["cases"]) == ["split"]
+    assert result["status"] == "complete"
+    assert result["coverage"]["total_documents"] == 1
+    assert result["coverage"]["total_pages"] == 2
+    with pytest.raises(SystemExit):
+        run("--max-calls", "7")
+    assert extractor.await_count == 2
+
+
+def test_select_wide_case_sends_its_image_and_scores_its_answer(extractor: AsyncMock) -> None:
+    wide = next(case for case in cases() if case.document_id == "wide")
+    extractor.side_effect = wide.pages
+    expected = evaluate.PDFConverterService(dpi=72).convert(evaluate.pdf_bytes(wide, False))
+    result = run("--case", "wide", "--max-calls", "7")
+    extractor.assert_awaited_once()
+    assert extractor.await_args is not None
+    assert extractor.await_args.kwargs["image_base64_uri"] == expected.pages[0].image_base64_uri
+    assert result["case"] == "wide"
+    assert list(result["cases"]) == ["wide"]
+    assert result["status"] == "complete"
+    assert result["totals"]["end_to_end"]["cells_accuracy"] == 1
+
+
+@pytest.mark.parametrize("model", ["", " gpt-4o", "gpt-4o ", "gpt 4o", "gpt-4o\n", "gpt\t4o"])
+def test_invalid_model_override_reserves_no_calls(model, capsys, extractor):
+    with pytest.raises(SystemExit):
+        run("--max-calls", "1", "--model", model)
+    assert "--model" in capsys.readouterr().err.split("error: ")[-1]
+    extractor.assert_not_called()
+    assert not Path("tmp/evaluation/test.json").exists()
+    assert not Path("docs/results/test.json").exists()
+
+
+@pytest.mark.parametrize("model", ["gpt-4o ", "gpt\t4o", "gpt\x004o"])
+def test_invalid_configured_model_reserves_no_calls(model, monkeypatch, extractor):
+    monkeypatch.setattr(evaluate.settings, "OPENAI_MODEL", model)
+    with pytest.raises(SystemExit):
+        run("--max-calls", "1")
+    extractor.assert_not_called()
+    assert not Path("tmp/evaluation/test.json").exists()
+    assert not Path("docs/results/test.json").exists()
+
+
+def test_reject_checkpoint_with_previous_image(extractor: AsyncMock) -> None:
+    run("--max-calls", "1")
+    path = Path("tmp/evaluation/test.json")
+    checkpoint = json.loads(path.read_text(encoding="utf-8"))
+    checkpoint["identity"]["previous_page"] = True
+    path.write_text(json.dumps(checkpoint), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        run("--max-calls", "2")
+    assert extractor.await_count == 1
+    assert json.loads(path.read_text(encoding="utf-8")) == checkpoint
+
+
+def test_resume_after_failed_extraction_uses_current_image(extractor: AsyncMock) -> None:
+    extractor.side_effect = [ExtractionModelError(), ExtractionModelError(), cases()[0].pages[1]]
+    run("--max-calls", "1")
+    result = run("--max-calls", "3")
+    first, retry, second = extractor.await_args_list
+    assert first.kwargs == retry.kwargs
+    assert second.kwargs["page_number"] == 2
+    assert second.kwargs["image_base64_uri"] != first.kwargs["image_base64_uri"]
+    assert "base64" not in Path("tmp/evaluation/test.json").read_text(encoding="utf-8")
+    assert result["cases"]["split"]["failed_pages"] == [1]
+    assert result["cases"]["split"]["successful_pages"] == 1
+
+
+def test_legacy_checkpoint_only_resumes_without_context(extractor: AsyncMock) -> None:
+    run("--max-calls", "1")
+    path = Path("tmp/evaluation/test.json")
+    checkpoint = json.loads(path.read_text(encoding="utf-8"))
+    del checkpoint["identity"]["previous_page"]
+    path.write_text(json.dumps(checkpoint), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        run("--max-calls", "2", "--previous-page")
+    assert run("--max-calls", "2")["previous_page"] is False
+    assert extractor.await_count == 2
+
+
+def test_live_overrides_use_selected_provider_and_resolution(monkeypatch, extractor) -> None:
+    with pytest.raises(SystemExit):
+        run("--max-calls", "1", "--model", "gemini-test")
+    extractor.assert_not_called()
+    monkeypatch.setattr(evaluate.settings, "GEMINI_API_KEY", SecretStr("dummy"))
+    result = run("--max-calls", "1", "--model", "gemini-test", "--dpi", "100")
+    assert result["provider"] == "google"
+    assert result["model"] == "gemini-test"
+    assert result["dpi"] == 100
+    expected = evaluate.PDFConverterService(dpi=100).convert(evaluate.pdf_bytes(cases()[0], False))
+    assert extractor.await_args.kwargs["image_base64_uri"] == expected.pages[0].image_base64_uri
+    assert evaluate.settings.PDF_RENDER_DPI == 72
+    assert evaluate.settings.OPENAI_MODEL == "test-model"
+    with pytest.raises(SystemExit):
+        run("--max-calls", "2", "--model", "gemini-test")
+    assert extractor.await_count == 1
 
 
 def test_failure_costs_one_attempt_and_can_resume(extractor: AsyncMock) -> None:
@@ -128,11 +231,31 @@ def test_reject_mismatched_resume(extractor: AsyncMock, monkeypatch: pytest.Monk
 
 
 @pytest.mark.parametrize(
-    "args", [("--run", "../outside"), ("--max-calls", "-1"), ("--control-only", "--max-calls", "1")]
+    "args",
+    [
+        ("--run", "../outside"),
+        ("--max-calls", "-1"),
+        ("--control-only", "--max-calls", "1"),
+        ("--previous-page",),
+        ("--max-calls", "1", "--case", "unknown"),
+        ("--max-calls", "1", "--model", ""),
+        ("--max-calls", "1", "--dpi", "71"),
+        ("--max-calls", "1", "--dpi", "301"),
+    ],
 )
 def test_invalid_options_never_call_model(args: tuple[str, ...], extractor: AsyncMock) -> None:
     with pytest.raises(SystemExit):
         run(*args)
+    extractor.assert_not_called()
+
+
+@pytest.mark.parametrize(("option", "value", "hint"), [("--dpi", "301", "72"), ("--case", "missing", "split")])
+def test_invalid_experiment_option_explains_allowed_values(option, value, hint, capsys, extractor):
+    with pytest.raises(SystemExit):
+        run("--max-calls", "1", option, value)
+    error = capsys.readouterr().err.split("error: ")[-1]
+    assert option in error
+    assert hint in error
     extractor.assert_not_called()
 
 

@@ -19,14 +19,12 @@ from langchain_core.runnables import RunnableLambda
 from langchain_core.utils.json import parse_json_markdown
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
-from pydantic import BaseModel, Field
 
 from docustruct.core.config import settings
 from docustruct.core.telemetry import telemetry_registry
 from docustruct.schemas.document import (
     CENSORED_SENTINEL,
     PageExtraction,
-    TablePayload,
 )
 
 logger = logging.getLogger("docustruct.vision_extractor")
@@ -79,24 +77,6 @@ def _read_page(answer: dict[str, Any]) -> PageExtraction:
     # The default parser of `parse_json_markdown` repairs incomplete JSON too. `json.loads` does not.
     page = parse_json_markdown(raw.text, parser=partial(json.loads, strict=False))
     return PageExtraction.model_validate(page)
-
-
-class PreviousPageContext(BaseModel):
-    """What the previous page left open, to resolve split tables."""
-
-    previous_page_number: int = Field(ge=1)
-    unclosed_tables: list[TablePayload] = Field(
-        default_factory=list,
-        description=(
-            "Tables the previous page left open. The message to the model gives the ID and headers of each one."
-        ),
-    )
-    last_block_type: str | None = Field(
-        default=None,
-        description=(
-            "Type of the block that ended the previous page. The message to the model names it unless it is 'table'."
-        ),
-    )
 
 
 SYSTEM_INSTRUCTION_PROMPT = f"""Eres un Analista Forense de Documentos Heterogéneos y Especialista Senior en Extracción Estructurada de Datos de alta precisión.
@@ -224,31 +204,9 @@ class VisionExtractorService:
         image_base64_uri: str,
         page_number: int,
         total_pages: int,
-        context: PreviousPageContext | None = None,
     ) -> list[Any]:
-        """The system prompt, and a message with the page image and what the previous page left open."""
+        """Build the system prompt and the message for one page."""
         context_str = "No hay contexto previo (esta es la primera página o no hubo elementos continuados)."
-        if context:
-            if context.unclosed_tables:
-                tables_summary = []
-                for t in context.unclosed_tables:
-                    tables_summary.append(
-                        f"- Tabla ID '{t.split_metadata.table_id}' con headers {t.headers} (quedó abierta en página {context.previous_page_number}). "
-                        f"Si la primera tabla de esta página continúa estas filas o columnas, vincúlala con is_continuation=true y continuation_of_id='{t.split_metadata.table_id}'."
-                    )
-                context_str = (
-                    f"Contexto heredado de la página {context.previous_page_number} (TABLAS PENDIENTES DE CERRAR):\n"
-                    + "\n".join(tables_summary)
-                )
-            else:
-                context_str = (
-                    f"Contexto de página {context.previous_page_number}: Todas las tablas de la página previa quedaron formalmente CERRADAS.\n"
-                    f"Toda tabla encontrada en esta página debe clasificarse por defecto como NUEVA e INDEPENDIENTE (is_continuation=false, table_id nuevo), "
-                    f"a menos que sea inequívocamente una continuación evidente de la misma estructura."
-                )
-            if context.last_block_type and context.last_block_type != "table":
-                context_str += f"\nÚltimo tipo de bloque previo: {context.last_block_type}"
-
         user_prompt_text = (
             f"Analiza la siguiente imagen correspondiente a la PÁGINA {page_number} de un total de {total_pages} páginas.\n\n"
             f"### CONTEXTO DE CONTINUIDAD DESDE LA PÁGINA PREVIA:\n{context_str}\n\n"
@@ -256,21 +214,11 @@ class VisionExtractorService:
             f"y puebla el esquema estructurado PageExtraction con la máxima fidelidad."
         )
 
-        return [
-            SystemMessage(content=SYSTEM_INSTRUCTION_PROMPT),
-            HumanMessage(
-                content=[
-                    {"type": "text", "text": user_prompt_text},
-                    {
-                        "type": "image_url",
-                        "image_url": {
-                            "url": image_base64_uri,
-                            "detail": "high",
-                        },
-                    },
-                ]
-            ),
+        content: list[Any] = [
+            {"type": "text", "text": user_prompt_text},
+            {"type": "image_url", "image_url": {"url": image_base64_uri, "detail": "high"}},
         ]
+        return [SystemMessage(content=SYSTEM_INSTRUCTION_PROMPT), HumanMessage(content=content)]
 
     def build_lcel_chain(self):
         """A chain that builds the messages and asks the model for a PageExtraction."""
@@ -283,7 +231,6 @@ class VisionExtractorService:
                     image_base64_uri=inputs["image_base64_uri"],
                     page_number=inputs["page_number"],
                     total_pages=inputs["total_pages"],
-                    context=inputs.get("context"),
                 )
             )
             | structured_llm
@@ -296,7 +243,6 @@ class VisionExtractorService:
         image_base64_uri: str,
         page_number: int,
         total_pages: int,
-        context: PreviousPageContext | None = None,
         max_attempts: int = 4,
     ) -> PageExtraction:
         """Extracts the blocks of one page. Transient model errors are retried, up to `max_attempts`."""
@@ -316,7 +262,6 @@ class VisionExtractorService:
                         "image_base64_uri": image_base64_uri,
                         "page_number": page_number,
                         "total_pages": total_pages,
-                        "context": context,
                     }
                 )
 
@@ -369,9 +314,7 @@ class VisionExtractorService:
                     error_type,
                 )
                 # `from None` keeps the text of the provider out of any traceback.
-                raise ExtractionModelError(
-                    f"No se pudo extraer la página {page_number} con el modelo multimodal."
-                ) from None
+                raise ExtractionModelError(f"The multimodal model could not extract page {page_number}.") from None
 
         # Every attempt returns, raises or retries, so the loop only ends here if it never ran.
         raise AssertionError("max_attempts must be at least 1")

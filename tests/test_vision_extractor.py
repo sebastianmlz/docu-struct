@@ -1,9 +1,10 @@
 """Comprehensive tests for VisionExtractorService, LCEL chains, and security defenses."""
 
+import hashlib
 from unittest.mock import MagicMock, patch
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableLambda
 from pydantic import SecretStr
 
@@ -15,15 +16,12 @@ from docustruct.schemas.document import (
     HeaderMetadataPayload,
     IdentityCredentialPayload,
     PageExtraction,
-    TablePayload,
-    TableSplitMetadata,
     TextParagraphPayload,
 )
 from docustruct.services.vision_extractor import (
     SYSTEM_INSTRUCTION_PROMPT,
     ExtractionModelError,
     OpenAIConfigurationError,
-    PreviousPageContext,
     VisionExtractorService,
 )
 
@@ -115,61 +113,44 @@ def test_prompt_contains_all_edge_case_rules():
     assert "NUNCA la omitas ni colapses la fila" in SYSTEM_INSTRUCTION_PROMPT
 
 
-def test_build_multimodal_message_without_context():
-    service = VisionExtractorService()
+@pytest.mark.parametrize("page_number", [1, 2])
+async def test_build_multimodal_message_without_context(page_number):
+    messages = []
+
+    def capture(incoming):
+        messages.extend(incoming)
+        return model_answer(PageExtraction(page_number=page_number, blocks=[]))
+
+    llm = MagicMock()
+    llm.with_structured_output.return_value = RunnableLambda(capture)
+    service = VisionExtractorService(llm_instance=llm)
     dummy_uri = "data:image/jpeg;base64,dGVzdA=="
 
-    messages = service._build_multimodal_message(
+    await service.aextract_page(
         image_base64_uri=dummy_uri,
-        page_number=1,
+        page_number=page_number,
         total_pages=5,
-        context=None,
     )
 
-    assert len(messages) == 2
-    # System Message
-    assert messages[0].content == SYSTEM_INSTRUCTION_PROMPT
-    # Human Message
-    human_content = messages[1].content
-    assert isinstance(human_content, list)
-    assert human_content[0]["type"] == "text"
-    assert "PÁGINA 1 de un total de 5" in human_content[0]["text"]
-    assert human_content[1]["type"] == "image_url"
-    assert human_content[1]["image_url"]["url"] == dummy_uri
-    assert human_content[1]["image_url"]["detail"] == "high"
-
-
-def test_build_multimodal_message_with_inherited_context():
-    service = VisionExtractorService()
-    dummy_uri = "data:image/jpeg;base64,dGVzdA=="
-
-    unclosed_table = TablePayload(
-        caption="Facturación mensual",
-        headers=["Item", "Descripción", "Monto"],
-        rows=[["1", "Servicio Cloud", "$1200"]],
-        split_metadata=TableSplitMetadata(
-            table_id="table_billing_1",
-            has_subsequent_continuation=True,
-        ),
+    system, human = messages
+    assert isinstance(system, SystemMessage)
+    assert system.content == SYSTEM_INSTRUCTION_PROMPT
+    # Pin the system prompt used for the original clean evaluation.
+    assert hashlib.sha256(system.content.encode()).hexdigest() == (
+        "c3780373c82b0c1f2fd393f53974cb70c9dd79c070fdc00ece03879a4256027e"
     )
-
-    context = PreviousPageContext(
-        previous_page_number=1,
-        unclosed_tables=[unclosed_table],
-        last_block_type="table",
+    assert isinstance(human, HumanMessage)
+    expected_text = (
+        f"Analiza la siguiente imagen correspondiente a la PÁGINA {page_number} de un total de 5 páginas.\n\n"
+        "### CONTEXTO DE CONTINUIDAD DESDE LA PÁGINA PREVIA:\n"
+        "No hay contexto previo (esta es la primera página o no hubo elementos continuados).\n\n"
+        "Extrae todos los bloques visuales en riguroso orden secuencial (reading_order_index=1, 2, 3...) "
+        "y puebla el esquema estructurado PageExtraction con la máxima fidelidad."
     )
-
-    messages = service._build_multimodal_message(
-        image_base64_uri=dummy_uri,
-        page_number=2,
-        total_pages=5,
-        context=context,
-    )
-
-    human_text = messages[1].content[0]["text"]
-    assert "table_billing_1" in human_text
-    assert "['Item', 'Descripción', 'Monto']" in human_text
-    assert "quedó abierta en página 1" in human_text
+    assert human.content == [
+        {"type": "text", "text": expected_text},
+        {"type": "image_url", "image_url": {"url": dummy_uri, "detail": "high"}},
+    ]
 
 
 async def test_aextract_page_returns_the_model_blocks():
@@ -180,18 +161,18 @@ async def test_aextract_page_returns_the_model_blocks():
             DocumentBlock(
                 reading_order_index=1,
                 block_type=BlockType.HEADER_METADATA,
-                header_data=HeaderMetadataPayload(document_title="Contrato de Servicios"),
+                header_data=HeaderMetadataPayload(document_title="Service agreement"),
             ),
             DocumentBlock(
                 reading_order_index=2,
                 block_type=BlockType.IDENTITY_CREDENTIAL,
                 credential_data=IdentityCredentialPayload(
-                    full_name="Sebastián González",
-                    id_number="18.999.888-K",
+                    full_name="Robin Example",
+                    id_number="TEST-123",
                 ),
             ),
         ],
-        page_summary="Página de cabecera con identificación",
+        page_summary="Cover page with identification",
     )
 
     mock_llm = MagicMock()
@@ -208,9 +189,9 @@ async def test_aextract_page_returns_the_model_blocks():
     assert len(result.blocks) == 2
     header, credential = result.blocks[0].header_data, result.blocks[1].credential_data
     assert header is not None
-    assert header.document_title == "Contrato de Servicios"
+    assert header.document_title == "Service agreement"
     assert credential is not None
-    assert credential.id_number == "18.999.888-K"
+    assert credential.id_number == "TEST-123"
 
 
 @pytest.mark.asyncio
@@ -221,7 +202,7 @@ async def test_aextract_page_async_success_with_mock():
             DocumentBlock(
                 reading_order_index=1,
                 block_type=BlockType.TEXT_PARAGRAPH,
-                text_data=TextParagraphPayload(content="Texto extraído asíncronamente"),
+                text_data=TextParagraphPayload(content="Text extracted asynchronously"),
             )
         ],
     )
@@ -243,7 +224,7 @@ async def test_aextract_page_async_success_with_mock():
     assert len(result.blocks) == 1
     text = result.blocks[0].text_data
     assert text is not None
-    assert text.content == "Texto extraído asíncronamente"
+    assert text.content == "Text extracted asynchronously"
 
 
 async def test_page_number_normalization_if_model_returns_mismatch(caplog):
@@ -283,4 +264,4 @@ async def test_extraction_model_error_wraps_upstream_failures():
             total_pages=1,
         )
 
-    assert str(exc_info.value) == "No se pudo extraer la página 1 con el modelo multimodal."
+    assert str(exc_info.value) == "The multimodal model could not extract page 1."
