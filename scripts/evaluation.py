@@ -90,11 +90,15 @@ def _score(expected: DocumentExtractionResult, actual: DocumentExtractionResult,
     return counts
 
 
+def score_control(expected: DocumentExtractionResult) -> dict[str, int]:
+    control = DocumentPostprocessor().process(expected.document_id, expected.filename, expected.pages)
+    return _score(expected, control, raw=False)
+
+
 def score_case(expected: DocumentExtractionResult, actual: DocumentExtractionResult) -> dict[str, dict[str, int]]:
     """Return counts for raw extraction, postprocessing the answers, and the full pipeline."""
-    control = DocumentPostprocessor().process(expected.document_id, expected.filename, expected.pages)
     return {
         "model": _score(expected, actual, raw=True),
-        "joiner": _score(expected, control, raw=False),
+        "joiner": score_control(expected),
         "end_to_end": _score(expected, actual, raw=False),
     }

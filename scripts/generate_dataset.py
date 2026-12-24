@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from io import BytesIO
 from pathlib import Path
 from random import Random
 
@@ -211,20 +212,27 @@ def render(page: PageExtraction, scan: bool) -> Image.Image:
     return image
 
 
+def pdf_bytes(case: DocumentExtractionResult, scan: bool) -> bytes:
+    output = BytesIO()
+    pages = [render(page, scan) for page in case.pages]
+    pages[0].save(
+        output,
+        format="PDF",
+        save_all=True,
+        append_images=pages[1:],
+        resolution=120,
+        creationDate=None,
+        modDate=None,
+        title=case.document_id,
+    )
+    return output.getvalue()
+
+
 def generate(output: Path, scan: bool) -> None:
     output.mkdir(parents=True, exist_ok=True)
     documents = []
     for case in cases():
-        pages = [render(page, scan) for page in case.pages]
-        pages[0].save(
-            output / case.filename,
-            save_all=True,
-            append_images=pages[1:],
-            resolution=120,
-            creationDate=None,
-            modDate=None,
-            title=case.document_id,
-        )
+        (output / case.filename).write_bytes(pdf_bytes(case, scan))
         expected = f"{case.document_id}.json"
         (output / expected).write_text(case.model_dump_json(indent=2) + "\n", encoding="utf-8", newline="\n")
         documents.append({"id": case.document_id, "pdf": case.filename, "expected": expected})

@@ -9,6 +9,44 @@
 A failing control shows a postprocessing error on known inputs. A passing control cannot rule out a
 joiner problem on unexpected model output. Raw scores do not check continuation hints.
 
+## Run from the repository root
+
+Run `uv run python -m scripts.evaluate --control-only` for the offline control. This is also the
+default without arguments. It checks postprocessing on the six known answers. It does not render
+pages, need a key, or measure model accuracy.
+
+To send synthetic pages to the configured provider, set a positive cumulative call limit explicitly.
+The clean dataset has seven pages. For example, these commands start with one page and then
+allow up to six more attempts in the same run.
+
+```sh
+uv run python -m scripts.evaluate --run clean --max-calls 1
+uv run python -m scripts.evaluate --run clean --max-calls 7
+```
+
+Use `--scan` with a separate run name for rotated, noisy pages. The runner creates the same PDFs
+as the dataset generator in memory and renders them with the service converter. Each attempt
+uses one call to the page extractor with retries disabled at the service level. The limit counts
+these attempts, including failures and interrupted calls. It does not measure tokens or cost.
+A new run name starts a separate budget. Default names are `control` and `live`.
+
+The runner saves the reservation before each call and the extracted page after success. It
+replaces the checkpoint atomically in ignored `tmp/evaluation/<run>.json`. Keep that file private.
+Resume with the same name and settings. Completed pages are reused. Failed pages can be tried
+again if budget remains. A changed dataset, prompt, model, endpoint or rendering configuration
+requires a new name. If a hard stop leaves a `.lock` file, verify that the process has exited
+before removing that lock. Keep the checkpoint.
+
+Read `docs/results/<run>.json` for the settings, calls, coverage, per-case counts and totals.
+Live reports separate configured settings from the arguments requested from the provider client.
+A null requested value means the service omitted that argument. The provider can still apply its
+own defaults. Local configuration errors stop the run without spending a call. Provider rejections
+after a request count as failed attempts.
+
+An incomplete run marks attempted pages without a saved result as failed and unattempted pages
+as pending. Only complete documents contribute to model and end-to-end scores. The control covers
+every case. Compare coverage before comparing scores. Ratios use null for an empty denominator.
+
 ## Counts
 
 Sum counts across documents before dividing. A zero denominator means the metric does not apply.
