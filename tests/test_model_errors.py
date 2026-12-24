@@ -24,7 +24,7 @@ from tests.test_api import create_synthetic_pdf
 # A text that exists nowhere else: finding it means that document content got through.
 MARK = "ZQXMARK7319"
 MODELS = {"google": "gemini-3.8-flash", "openai": "gpt-4o"}
-CLIENT_MESSAGE = "No se pudo extraer la página 1 con el modelo multimodal."
+CLIENT_MESSAGE = "The multimodal model could not extract page 1."
 
 VALID_OUTPUT = json.dumps(
     {

@@ -225,10 +225,23 @@ class VisionExtractorService:
         page_number: int,
         total_pages: int,
         context: PreviousPageContext | None = None,
+        previous_image_uri: str | None = None,
     ) -> list[Any]:
         """The system prompt, and a message with the page image and what the previous page left open."""
         context_str = "No hay contexto previo (esta es la primera página o no hubo elementos continuados)."
-        if context:
+        content: list[Any] = []
+        if previous_image_uri:
+            content.extend(
+                [
+                    {
+                        "type": "text",
+                        "text": f"Página anterior ({page_number - 1}), solo como referencia de continuidad.",
+                    },
+                    {"type": "image_url", "image_url": {"url": previous_image_uri, "detail": "high"}},
+                ]
+            )
+            context_str = "Usa la primera imagen para identificar continuaciones. Extrae solo la segunda imagen."
+        elif context:
             if context.unclosed_tables:
                 tables_summary = []
                 for t in context.unclosed_tables:
@@ -256,21 +269,13 @@ class VisionExtractorService:
             f"y puebla el esquema estructurado PageExtraction con la máxima fidelidad."
         )
 
-        return [
-            SystemMessage(content=SYSTEM_INSTRUCTION_PROMPT),
-            HumanMessage(
-                content=[
-                    {"type": "text", "text": user_prompt_text},
-                    {
-                        "type": "image_url",
-                        "image_url": {
-                            "url": image_base64_uri,
-                            "detail": "high",
-                        },
-                    },
-                ]
-            ),
-        ]
+        content.extend(
+            [
+                {"type": "text", "text": user_prompt_text},
+                {"type": "image_url", "image_url": {"url": image_base64_uri, "detail": "high"}},
+            ]
+        )
+        return [SystemMessage(content=SYSTEM_INSTRUCTION_PROMPT), HumanMessage(content=content)]
 
     def build_lcel_chain(self):
         """A chain that builds the messages and asks the model for a PageExtraction."""
@@ -284,6 +289,7 @@ class VisionExtractorService:
                     page_number=inputs["page_number"],
                     total_pages=inputs["total_pages"],
                     context=inputs.get("context"),
+                    previous_image_uri=inputs.get("previous_image_uri"),
                 )
             )
             | structured_llm
@@ -298,6 +304,7 @@ class VisionExtractorService:
         total_pages: int,
         context: PreviousPageContext | None = None,
         max_attempts: int = 4,
+        previous_image_uri: str | None = None,
     ) -> PageExtraction:
         """Extracts the blocks of one page. Transient model errors are retried, up to `max_attempts`."""
         for attempt in range(1, max_attempts + 1):
@@ -317,6 +324,7 @@ class VisionExtractorService:
                         "page_number": page_number,
                         "total_pages": total_pages,
                         "context": context,
+                        "previous_image_uri": previous_image_uri,
                     }
                 )
 
@@ -369,9 +377,7 @@ class VisionExtractorService:
                     error_type,
                 )
                 # `from None` keeps the text of the provider out of any traceback.
-                raise ExtractionModelError(
-                    f"No se pudo extraer la página {page_number} con el modelo multimodal."
-                ) from None
+                raise ExtractionModelError(f"The multimodal model could not extract page {page_number}.") from None
 
         # Every attempt returns, raises or retries, so the loop only ends here if it never ran.
         raise AssertionError("max_attempts must be at least 1")
