@@ -70,7 +70,7 @@ def test_resume_and_report(extractor: AsyncMock) -> None:
     }
     for call in extractor.await_args_list:
         assert call.kwargs["max_attempts"] == 1
-        assert call.kwargs["previous_image_uri"] is None
+        assert set(call.kwargs) == {"image_base64_uri", "page_number", "total_pages", "max_attempts"}
         assert call.kwargs["image_base64_uri"].startswith("data:image/jpeg;base64,")
     assert result["totals"]["model"]["cells_total"] == 87
     assert result["totals"]["end_to_end"]["cells_total"] == 81
@@ -128,28 +128,27 @@ def test_invalid_configured_model_reserves_no_calls(model, monkeypatch, extracto
     assert not Path("docs/results/test.json").exists()
 
 
-def test_previous_page_resumes_within_document(extractor: AsyncMock) -> None:
-    run("--previous-page", "--max-calls", "1")
+def test_reject_checkpoint_with_previous_image(extractor: AsyncMock) -> None:
+    run("--max-calls", "1")
+    path = Path("tmp/evaluation/test.json")
+    checkpoint = json.loads(path.read_text(encoding="utf-8"))
+    checkpoint["identity"]["previous_page"] = True
+    path.write_text(json.dumps(checkpoint), encoding="utf-8")
     with pytest.raises(SystemExit):
-        run("--max-calls", "3")
-    result = run("--previous-page", "--max-calls", "3")
-    assert result["previous_page"] is True
-    first, second, next_document = extractor.await_args_list
-    assert first.kwargs["previous_image_uri"] is None
-    assert second.kwargs["previous_image_uri"] == first.kwargs["image_base64_uri"]
-    assert second.kwargs["image_base64_uri"] != first.kwargs["image_base64_uri"]
-    assert next_document.kwargs["previous_image_uri"] is None
-    assert "base64" not in Path("tmp/evaluation/test.json").read_text(encoding="utf-8")
+        run("--max-calls", "2")
+    assert extractor.await_count == 1
+    assert json.loads(path.read_text(encoding="utf-8")) == checkpoint
 
 
-def test_previous_image_survives_failed_extraction_and_resume(extractor: AsyncMock) -> None:
+def test_resume_after_failed_extraction_uses_current_image(extractor: AsyncMock) -> None:
     extractor.side_effect = [ExtractionModelError(), ExtractionModelError(), cases()[0].pages[1]]
-    run("--previous-page", "--max-calls", "1")
-    result = run("--previous-page", "--max-calls", "3")
+    run("--max-calls", "1")
+    result = run("--max-calls", "3")
     first, retry, second = extractor.await_args_list
     assert first.kwargs == retry.kwargs
     assert second.kwargs["page_number"] == 2
-    assert second.kwargs["previous_image_uri"] == first.kwargs["image_base64_uri"]
+    assert second.kwargs["image_base64_uri"] != first.kwargs["image_base64_uri"]
+    assert "base64" not in Path("tmp/evaluation/test.json").read_text(encoding="utf-8")
     assert result["cases"]["split"]["failed_pages"] == [1]
     assert result["cases"]["split"]["successful_pages"] == 1
 

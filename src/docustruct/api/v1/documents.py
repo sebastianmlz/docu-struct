@@ -165,7 +165,6 @@ async def process_document(
                         image_base64_uri=page.image_base64_uri,
                         page_number=page.page_number,
                         total_pages=rendered_doc.total_pages,
-                        context=None,
                         max_attempts=4,
                     )
                 except ExtractionModelError:

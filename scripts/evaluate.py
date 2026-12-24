@@ -155,19 +155,17 @@ async def extract(
         if len(state.attempts) >= limit:
             return
         rendered = converter.convert(pdfs[case.document_id])
-        for index, page in enumerate(rendered.pages):
+        for page in rendered.pages:
             if len(state.attempts) >= limit:
                 return
             key = f"{case.document_id}/{page.page_number}"
             if key in state.pages:
                 continue
-            previous = rendered.pages[index - 1] if index and state.identity["previous_page"] else None
             state.attempts.append(key)
             save(path, state.model_dump(mode="json"))
             try:
                 state.pages[key] = await extractor.aextract_page(
                     image_base64_uri=page.image_base64_uri,
-                    previous_image_uri=previous.image_base64_uri if previous else None,
                     page_number=page.page_number,
                     total_pages=rendered.total_pages,
                     max_attempts=1,
@@ -187,7 +185,6 @@ async def evaluate(
     scan: bool,
     limit: int,
     *,
-    previous_page: bool = False,
     model: str | None = None,
     dpi: int | None = None,
     case_id: str | None = None,
@@ -239,7 +236,7 @@ async def evaluate(
         identity.update(
             dataset_sha256=digest.hexdigest(),
             dpi=converter.dpi,
-            previous_page=previous_page,
+            previous_page=False,
             max_pages=settings.MAX_PAGES_PER_DOCUMENT,
             max_dimension=settings.MAX_PAGE_DIMENSION_POINTS,
             max_attempts=1,
@@ -277,7 +274,6 @@ def main() -> None:
     mode.add_argument("--max-calls", type=int, help="Enable live extraction with a cumulative page attempt limit")
     parser.add_argument("--scan", action="store_true", help="Use synthetic scans")
     parser.add_argument("--case", help="Evaluate only this synthetic document ID")
-    parser.add_argument("--previous-page", action="store_true", help="Include the preceding image for continuity")
     parser.add_argument("--model", help="Override the extraction model for this run")
     parser.add_argument("--dpi", type=int, help="Override the rendering resolution for this run")
     parser.add_argument("--run", help="Report and checkpoint name")
@@ -287,15 +283,14 @@ def main() -> None:
         parser.error("Use a short lowercase run name with letters, numbers, hyphens or underscores.")
     if args.max_calls is not None and args.max_calls <= 0:
         parser.error("--max-calls must be positive.")
-    if not args.max_calls and (args.previous_page or args.model is not None or args.dpi is not None):
-        parser.error("--previous-page, --model and --dpi require --max-calls.")
+    if not args.max_calls and (args.model is not None or args.dpi is not None):
+        parser.error("--model and --dpi require --max-calls.")
     try:
         output = asyncio.run(
             evaluate(
                 run,
                 args.scan,
                 args.max_calls or 0,
-                previous_page=args.previous_page,
                 model=args.model,
                 dpi=args.dpi,
                 case_id=args.case,

@@ -16,15 +16,12 @@ from docustruct.schemas.document import (
     HeaderMetadataPayload,
     IdentityCredentialPayload,
     PageExtraction,
-    TablePayload,
-    TableSplitMetadata,
     TextParagraphPayload,
 )
 from docustruct.services.vision_extractor import (
     SYSTEM_INSTRUCTION_PROMPT,
     ExtractionModelError,
     OpenAIConfigurationError,
-    PreviousPageContext,
     VisionExtractorService,
 )
 
@@ -116,12 +113,13 @@ def test_prompt_contains_all_edge_case_rules():
     assert "NUNCA la omitas ni colapses la fila" in SYSTEM_INSTRUCTION_PROMPT
 
 
-async def test_build_multimodal_message_without_context():
+@pytest.mark.parametrize("page_number", [1, 2])
+async def test_build_multimodal_message_without_context(page_number):
     messages = []
 
     def capture(incoming):
         messages.extend(incoming)
-        return model_answer(PageExtraction(page_number=1, blocks=[]))
+        return model_answer(PageExtraction(page_number=page_number, blocks=[]))
 
     llm = MagicMock()
     llm.with_structured_output.return_value = RunnableLambda(capture)
@@ -130,7 +128,7 @@ async def test_build_multimodal_message_without_context():
 
     await service.aextract_page(
         image_base64_uri=dummy_uri,
-        page_number=1,
+        page_number=page_number,
         total_pages=5,
     )
 
@@ -143,7 +141,7 @@ async def test_build_multimodal_message_without_context():
     )
     assert isinstance(human, HumanMessage)
     expected_text = (
-        "Analiza la siguiente imagen correspondiente a la PÁGINA 1 de un total de 5 páginas.\n\n"
+        f"Analiza la siguiente imagen correspondiente a la PÁGINA {page_number} de un total de 5 páginas.\n\n"
         "### CONTEXTO DE CONTINUIDAD DESDE LA PÁGINA PREVIA:\n"
         "No hay contexto previo (esta es la primera página o no hubo elementos continuados).\n\n"
         "Extrae todos los bloques visuales en riguroso orden secuencial (reading_order_index=1, 2, 3...) "
@@ -153,69 +151,6 @@ async def test_build_multimodal_message_without_context():
         {"type": "text", "text": expected_text},
         {"type": "image_url", "image_url": {"url": dummy_uri, "detail": "high"}},
     ]
-
-
-async def test_previous_image_reaches_model_as_reference_before_current_page():
-    received = []
-
-    def capture(messages):
-        received.extend(messages)
-        return model_answer(PageExtraction(page_number=2, blocks=[]))
-
-    llm = MagicMock()
-    llm.with_structured_output.return_value = RunnableLambda(capture)
-    service = VisionExtractorService(llm_instance=llm)
-    await service.aextract_page("current", 2, 3, previous_image_uri="previous")
-    system, human = received
-    assert isinstance(system, SystemMessage)
-    assert system.content == SYSTEM_INSTRUCTION_PROMPT
-    assert isinstance(human, HumanMessage)
-    expected_text = (
-        "Analiza la siguiente imagen correspondiente a la PÁGINA 2 de un total de 3 páginas.\n\n"
-        "### CONTEXTO DE CONTINUIDAD DESDE LA PÁGINA PREVIA:\n"
-        "Usa la primera imagen para identificar continuaciones. Extrae solo la segunda imagen.\n\n"
-        "Extrae todos los bloques visuales en riguroso orden secuencial (reading_order_index=1, 2, 3...) "
-        "y puebla el esquema estructurado PageExtraction con la máxima fidelidad."
-    )
-    assert human.content == [
-        {"type": "text", "text": "Página anterior (1), solo como referencia de continuidad."},
-        {"type": "image_url", "image_url": {"url": "previous", "detail": "high"}},
-        {"type": "text", "text": expected_text},
-        {"type": "image_url", "image_url": {"url": "current", "detail": "high"}},
-    ]
-
-
-def test_build_multimodal_message_with_inherited_context():
-    service = VisionExtractorService()
-    dummy_uri = "data:image/jpeg;base64,dGVzdA=="
-
-    unclosed_table = TablePayload(
-        caption="Monthly billing",
-        headers=["Item", "Description", "Amount"],
-        rows=[["1", "Cloud service", "$1200"]],
-        split_metadata=TableSplitMetadata(
-            table_id="table_billing_1",
-            has_subsequent_continuation=True,
-        ),
-    )
-
-    context = PreviousPageContext(
-        previous_page_number=1,
-        unclosed_tables=[unclosed_table],
-        last_block_type="table",
-    )
-
-    messages = service._build_multimodal_message(
-        image_base64_uri=dummy_uri,
-        page_number=2,
-        total_pages=5,
-        context=context,
-    )
-
-    human_text = messages[1].content[0]["text"]
-    assert "table_billing_1" in human_text
-    assert "['Item', 'Description', 'Amount']" in human_text
-    assert "quedó abierta en página 1" in human_text
 
 
 async def test_aextract_page_returns_the_model_blocks():

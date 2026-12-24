@@ -13,7 +13,6 @@ from docustruct.services.postprocessor import DocumentPostprocessor
 from docustruct.services.vision_extractor import (
     ExtractionModelError,
     OpenAIConfigurationError,
-    PreviousPageContext,
     VisionExtractionError,
     VisionExtractorService,
 )
@@ -27,7 +26,6 @@ __all__ = [
     "OpenAIConfigurationError",
     "PDFConverterService",
     "PDFProcessingError",
-    "PreviousPageContext",
     "RenderedDocument",
     "RenderedPage",
     "VisionExtractionError",

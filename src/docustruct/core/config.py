@@ -36,9 +36,9 @@ class Settings(BaseSettings):
         ),
     )
     OPENAI_MODEL: str = Field(
-        default="gemini-3.8-flash",
+        default="gemini-3.5-flash-lite",
         description=(
-            "Multimodal model to call, from either provider, e.g. 'gemini-3.8-flash', 'gpt-5.6-terra' or 'gpt-4o'."
+            "Multimodal model to call, from either provider, e.g. 'gemini-3.5-flash-lite', 'gpt-5.6-terra' or 'gpt-4o'."
         ),
     )
     OPENAI_REASONING_EFFORT: str | None = Field(
