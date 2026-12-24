@@ -33,9 +33,10 @@ A new run name starts a separate budget. Default names are `control` and `live`.
 The runner saves the reservation before each call and the extracted page after success. It
 replaces the checkpoint atomically in ignored `tmp/evaluation/<run>.json`. Keep that file private.
 Resume with the same name and settings. Completed pages are reused. Failed pages can be tried
-again if budget remains. A changed dataset, prompt, model, endpoint or rendering configuration
-requires a new name. If a hard stop leaves a `.lock` file, verify that the process has exited
-before removing that lock. Keep the checkpoint.
+again if budget remains. A changed dataset, system prompt, model, endpoint or rendering configuration
+requires a new name. The runner checks only the system prompt with `prompt_sha256`. Choose a new
+run name yourself after changing the page prompt or code. If a hard stop leaves a `.lock` file,
+verify that the process has exited before removing that lock. Keep the checkpoint.
 
 Read `docs/results/<run>.json` for the settings, calls, coverage, per-case counts and totals.
 Live reports separate configured settings from the arguments requested from the provider client.
@@ -46,6 +47,22 @@ after a request count as failed attempts.
 An incomplete run marks attempted pages without a saved result as failed and unattempted pages
 as pending. Only complete documents contribute to model and end-to-end scores. The control covers
 every case. Compare coverage before comparing scores. Ratios use null for an empty denominator.
+
+## Clean dataset results
+
+In the [Gemini report](results/gemini-clean.json), `gemini-3.5-flash-lite` processed all seven
+pages of six clean synthetic documents in seven attempts. All 87 raw table cells and all 81
+unified cells matched, including headers. Joining removed three repeated inventory headers and
+the repeated Team column (one header and two team names). All four card fields, one redaction
+and two joins matched. There were no extra redactions or joins.
+
+This small run does not measure accuracy on scans or real documents. Signatures were not graded.
+To repeat the live evaluation, configure the same model and settings shown in the report and
+choose a fresh run name. Results can vary.
+
+```sh
+uv run python -m scripts.evaluate --run gemini-clean-repeat --max-calls 7
+```
 
 ## Counts
 
