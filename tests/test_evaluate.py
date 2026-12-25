@@ -161,14 +161,22 @@ def test_resume_checkpoint_before_table_provenance(extractor: AsyncMock) -> None
     digest = hashlib.sha256()
     for case in cases():
         legacy = case.model_dump(mode="json")
+        for page in legacy["pages"]:
+            for index, block in enumerate(page["blocks"]):
+                fields = list(block.items())
+                fields.insert(2, ("confidence", 1.0))
+                page["blocks"][index] = dict(fields)
         for table in legacy["unified_tables"]:
             del table["source_pages"], table["joins"]
         digest.update(json.dumps(legacy, ensure_ascii=False, separators=(",", ":")).encode())
         digest.update(evaluate.pdf_bytes(case, False))
     checkpoint["identity"]["dataset_sha256"] = digest.hexdigest()
+    checkpoint["pages"]["split/1"]["blocks"][0]["confidence"] = 0.95
     path.write_text(json.dumps(checkpoint), encoding="utf-8")
 
-    assert run("--max-calls", "2")["calls"] == extractor.await_count == 2
+    result = run("--max-calls", "2")
+    assert result["calls"] == extractor.await_count == 2
+    assert result["cases"]["split"]["status"] == "complete"
 
 
 def test_legacy_checkpoint_only_resumes_without_context(extractor: AsyncMock) -> None:

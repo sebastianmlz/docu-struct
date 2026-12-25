@@ -13,7 +13,7 @@ CENSORED_SENTINEL = "[DATO_CENSURADO]"
 
 
 class BlockType(StrEnum):
-    """Categoría semántica del bloque detectado visualmente."""
+    """The semantic category of a visual block."""
 
     HEADER_METADATA = "header_metadata"
     IDENTITY_CREDENTIAL = "identity_credential"
@@ -24,7 +24,7 @@ class BlockType(StrEnum):
 
 
 class TableSplitType(StrEnum):
-    """Indica si una tabla es independiente o continúa otra estructura."""
+    """How a table continues another table."""
 
     NONE = "none"
     VERTICAL_CONTINUATION = "vertical_continuation"  # Rows that continue from the previous page or block
@@ -37,7 +37,7 @@ class TableSplitType(StrEnum):
 
 
 class HeaderMetadataPayload(BaseModel):
-    """Encabezados oficiales, folios, membretes o metadatos de inicio de documento."""
+    """Document headers, reference numbers, letterheads and metadata."""
 
     document_title: str | None = Field(default=None, description="Título oficial o asunto del documento.")
     document_date: str | None = Field(
@@ -53,7 +53,7 @@ class HeaderMetadataPayload(BaseModel):
 
 
 class IdentityCredentialPayload(BaseModel):
-    """Documento de identidad o carnet incrustado visualmente en la página."""
+    """An identity document shown on the page."""
 
     full_name: str | None = Field(default=None, description="Nombre completo de la persona acreditada.")
     id_number: str | None = Field(default=None, description="Número de RUN, DNI, Cédula o Pasaporte.")
@@ -70,7 +70,7 @@ class IdentityCredentialPayload(BaseModel):
 
 
 class TableSplitMetadata(BaseModel):
-    """Metadatos para resolver el caso borde de tablas partidas y continuadas."""
+    """Details used to join split tables."""
 
     table_id: str = Field(description="Identificador único de la tabla dentro del documento (e.g. 'table_1').")
     is_continuation: bool = Field(
@@ -92,7 +92,7 @@ class TableSplitMetadata(BaseModel):
 
 
 class TablePayload(BaseModel):
-    """Estructura tabular extraída preservando alineación y detección de censura."""
+    """Extracted table with cell alignment and redactions."""
 
     caption: str | None = Field(default=None, description="Título o descripción inmediata de la tabla.")
     headers: list[str] = Field(
@@ -129,7 +129,7 @@ class TablePayload(BaseModel):
 
 
 class TextParagraphPayload(BaseModel):
-    """Bloque de texto narrativo, cláusulas, considerandos o párrafos libres."""
+    """Narrative text, clauses or paragraphs."""
 
     heading: str | None = Field(
         default=None, description="Subtítulo o rótulo del párrafo si existe (e.g. 'PRIMERO:', 'Art. 4')."
@@ -141,7 +141,7 @@ class TextParagraphPayload(BaseModel):
 
 
 class StampSignaturePayload(BaseModel):
-    """Bloque de autenticación: firmas manuscritas, digitales y timbres/sellos."""
+    """Handwritten signatures, digital signatures and stamps."""
 
     signer_name: str | None = Field(default=None, description="Nombre de la persona que firma (si es legible).")
     signer_role_or_title: str | None = Field(
@@ -156,7 +156,7 @@ class StampSignaturePayload(BaseModel):
 
 
 class FooterNotePayload(BaseModel):
-    """Notas al pie, folios inferiores o leyendas legales."""
+    """Footnotes, page numbers or legal notices."""
 
     content: str = Field(description="Contenido de la nota al pie.")
     page_number_indicator: str | None = Field(default=None, description="Numeración detectada (e.g. 'Página 2 de 8').")
@@ -168,11 +168,7 @@ class FooterNotePayload(BaseModel):
 
 
 class DocumentBlock(BaseModel):
-    """Bloque atómico de información dentro de una página con orden de lectura secuencial.
-
-    Utiliza un diseño consolidado con validador de consistencia, compatible 100%
-    con el compilador de JSON Schema de OpenAI Structured Outputs.
-    """
+    """A block in page reading order with a payload for its type."""
 
     reading_order_index: int = Field(
         ge=1,
@@ -180,12 +176,6 @@ class DocumentBlock(BaseModel):
     )
     block_type: BlockType = Field(
         description="Tipo discriminador del contenido de este bloque.",
-    )
-    confidence: float = Field(
-        default=1.0,
-        ge=0.0,
-        le=1.0,
-        description="Nivel estimado de confianza en la extracción visual del bloque (0.0 a 1.0).",
     )
 
     # Sub-payloads: the one matching block_type must be filled in
@@ -198,7 +188,7 @@ class DocumentBlock(BaseModel):
 
 
 class PageExtraction(BaseModel):
-    """Resultado estructurado de la extracción visual de una página individual."""
+    """Structured extraction of one page."""
 
     page_number: int = Field(ge=1, description="Número ordinal de la página procesada dentro del documento PDF.")
     blocks: list[DocumentBlock] = Field(
