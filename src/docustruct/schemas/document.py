@@ -243,6 +243,7 @@ class TableWarningCode(StrEnum):
     """Why a table of the result needs a review."""
 
     EXTRA_CELLS = "extra_cells"
+    JOIN_REJECTED = "join_rejected"
     # A half of a wide table has another number of rows, so it stays as a separate table.
     UNEVEN_HALVES = "uneven_halves"
     # A column of both halves of a wide table has other values, so it appears twice.

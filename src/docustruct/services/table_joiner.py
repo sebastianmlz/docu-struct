@@ -181,7 +181,7 @@ class _Piece:
     page: int
     before: list[DocumentBlock]
     after: list[DocumentBlock]
-    uneven: bool = False  # a half that stays apart because it has another number of rows
+    rejection: TableWarningCode | None = None
 
     @property
     def is_marked(self) -> bool:
@@ -269,9 +269,9 @@ class _TableJoiner:
         # A first row that moves the names of the headers leaves unknown which columns these are.
         # After an uneven half, it is unknown which half continues.
         contradicts_itself = bool(table.rows) and _moves_names(table.headers, table.rows[0])
-        joined = _Joined(table, in_order=not contradicts_itself and not piece.uneven)
-        if piece.uneven:
-            joined.warnings[TableWarningCode.UNEVEN_HALVES] = set()  # about the whole table
+        joined = _Joined(table, in_order=not contradicts_itself and piece.rejection != TableWarningCode.UNEVEN_HALVES)
+        if piece.rejection:
+            joined.warnings[piece.rejection] = set()  # about the whole table
         self.tables.append(joined)
         return joined
 
@@ -280,6 +280,7 @@ class _TableJoiner:
         return next((j for j in reversed(self.tables) if table_id in j.ids and j.last_page == page), None)
 
     def _join_marked(self, piece: _Piece) -> _Joined | None:
+        piece.rejection = TableWarningCode.JOIN_REJECTED
         metadata = piece.table.split_metadata
         horizontal = metadata.split_type == TableSplitType.HORIZONTAL_CONTINUATION
         recent = self.last if self.last and self.last.last_page >= piece.page - 1 else None
@@ -323,6 +324,7 @@ class _TableJoiner:
         # Every join by position goes through here.
         arranged = _rows_in_parent_order(parent.table, piece.table, by_position and parent.in_order)
         if arranged is None:
+            piece.rejection = TableWarningCode.JOIN_REJECTED
             return None
         rows, parent.in_order, reason = arranged
         parent.record_join(piece.page, reason)
@@ -338,7 +340,7 @@ class _TableJoiner:
         if _has_real_headers(headers) and _column_order(parent.table.headers, headers) is not None:
             return None
         if len(piece.table.rows) != len(parent.table.rows):
-            piece.uneven = True
+            piece.rejection = TableWarningCode.UNEVEN_HALVES
             return None
         if differing := _add_columns(parent.table, piece.table):
             parent.warnings[TableWarningCode.DIFFERENT_REPEATED_COLUMN].update(differing)
