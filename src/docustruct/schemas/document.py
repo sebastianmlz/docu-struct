@@ -7,7 +7,7 @@ LangChain LCEL and OpenAI Structured Outputs (GPT-4o multimodal).
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, PositiveInt, field_validator
 
 CENSORED_SENTINEL = "[DATO_CENSURADO]"
 
@@ -220,6 +220,25 @@ class PageExtraction(BaseModel):
 # =====================================================================
 
 
+class TableJoinReason(StrEnum):
+    MATCHING_HEADERS = "matching_headers"
+    CONTINUATION_BY_POSITION = "continuation_by_position"
+    HORIZONTAL_EQUAL_ROW_COUNT = "horizontal_equal_row_count"
+
+
+class TableJoin(BaseModel):
+    from_page: PositiveInt
+    to_page: PositiveInt
+    reason: TableJoinReason
+
+
+class UnifiedTable(TablePayload):
+    """A result table with its source pages and joins in reading order."""
+
+    source_pages: list[PositiveInt] = Field(min_length=1)
+    joins: list[TableJoin] = Field(default_factory=list)
+
+
 class TableWarningCode(StrEnum):
     """Why a table of the result needs a review."""
 
@@ -255,7 +274,7 @@ class DocumentExtractionResult(BaseModel):
         default_factory=list,
         description="Extraction of each page.",
     )
-    unified_tables: list[TablePayload] = Field(
+    unified_tables: list[UnifiedTable] = Field(
         default_factory=list,
         description="Complete tables, after joining the split ones.",
     )

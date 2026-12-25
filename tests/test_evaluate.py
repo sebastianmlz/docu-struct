@@ -1,5 +1,6 @@
 """Exercise the evaluation CLI with real PDF conversion and mocked page extraction."""
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -151,6 +152,23 @@ def test_resume_after_failed_extraction_uses_current_image(extractor: AsyncMock)
     assert "base64" not in Path("tmp/evaluation/test.json").read_text(encoding="utf-8")
     assert result["cases"]["split"]["failed_pages"] == [1]
     assert result["cases"]["split"]["successful_pages"] == 1
+
+
+def test_resume_checkpoint_before_table_provenance(extractor: AsyncMock) -> None:
+    run("--max-calls", "1")
+    path = Path("tmp/evaluation/test.json")
+    checkpoint = json.loads(path.read_text(encoding="utf-8"))
+    digest = hashlib.sha256()
+    for case in cases():
+        legacy = case.model_dump(mode="json")
+        for table in legacy["unified_tables"]:
+            del table["source_pages"], table["joins"]
+        digest.update(json.dumps(legacy, ensure_ascii=False, separators=(",", ":")).encode())
+        digest.update(evaluate.pdf_bytes(case, False))
+    checkpoint["identity"]["dataset_sha256"] = digest.hexdigest()
+    path.write_text(json.dumps(checkpoint), encoding="utf-8")
+
+    assert run("--max-calls", "2")["calls"] == extractor.await_count == 2
 
 
 def test_legacy_checkpoint_only_resumes_without_context(extractor: AsyncMock) -> None:

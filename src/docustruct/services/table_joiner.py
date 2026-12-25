@@ -19,10 +19,13 @@ from docustruct.schemas.document import (
     BlockType,
     DocumentBlock,
     PageExtraction,
+    TableJoin,
+    TableJoinReason,
     TablePayload,
     TableSplitType,
     TableWarning,
     TableWarningCode,
+    UnifiedTable,
 )
 
 logger = logging.getLogger("docustruct.table_joiner")
@@ -101,7 +104,7 @@ def _pick(row: Row, columns: Sequence[int]) -> Row:
 
 def _rows_in_parent_order(
     parent: TablePayload, child: TablePayload, by_position: bool
-) -> tuple[list[Row], bool] | None:
+) -> tuple[list[Row], bool, TableJoinReason] | None:
     """Rows of `child` arranged as the columns of `parent`, or None if they cannot be added.
 
     The flag says whether `child` had the columns in that order. Cells beyond the columns stay at the end of their row.
@@ -113,7 +116,7 @@ def _rows_in_parent_order(
             width = len(child.headers) or max(map(len, rows), default=0)
             if not (by_position and rows and width == len(parent.headers)) or _moves_names(parent.headers, rows[0]):
                 return None
-            return rows, True
+            return rows, True, TableJoinReason.CONTINUATION_BY_POSITION
         if len(_names(rows[0])) == 1 and _header_keys(rows[0]) != _header_keys(parent.headers):
             return None  # one name in another column can be a header or data
         headers, rows = rows[0], rows[1:]  # the first row is the header
@@ -123,7 +126,8 @@ def _rows_in_parent_order(
     order = _column_order(parent.headers, headers) if _has_real_headers(parent.headers) else None
     if order is None:
         return None
-    return [_pick(row, order) + row[len(order) :] for row in rows], list(order) == list(range(len(order)))
+    arranged = [_pick(row, order) + row[len(order) :] for row in rows]
+    return arranged, list(order) == list(range(len(order))), TableJoinReason.MATCHING_HEADERS
 
 
 def _name_columns(table: TablePayload) -> None:
@@ -200,13 +204,18 @@ class _Piece:
 class _Joined:
     """A table of the result and what is known about its last piece."""
 
-    table: TablePayload
+    table: UnifiedTable
     ids: set[str] = field(default_factory=set)  # ids the model gave to its pieces
     last_page: int = 0
     in_order: bool = True  # a piece without headers is known to have the columns of the table, in order
     ends_page: bool = False  # only footer notes follow it on that page
     document_values: set[tuple[str, tuple[str, ...]]] = field(default_factory=set)  # of the headers of that page
     warnings: defaultdict[TableWarningCode, set[int]] = field(default_factory=lambda: defaultdict(set))  # rows
+
+    def record_join(self, page: int, reason: TableJoinReason) -> None:
+        self.table.joins.append(TableJoin(from_page=self.last_page, to_page=page, reason=reason))
+        if page != self.last_page:
+            self.table.source_pages.append(page)
 
     def update(self, piece: _Piece) -> None:
         self.last_page = piece.page
@@ -250,9 +259,15 @@ class _TableJoiner:
         while metadata.table_id in used:
             metadata.table_id += f"_p{piece.page}_b{position}"
 
+        table = UnifiedTable.model_construct(
+            caption=piece.table.caption,
+            headers=piece.table.headers,
+            rows=piece.table.rows,
+            split_metadata=metadata,
+            source_pages=[piece.page],
+        )
         # A first row that moves the names of the headers leaves unknown which columns these are.
         # After an uneven half, it is unknown which half continues.
-        table = piece.table
         contradicts_itself = bool(table.rows) and _moves_names(table.headers, table.rows[0])
         joined = _Joined(table, in_order=not contradicts_itself and not piece.uneven)
         if piece.uneven:
@@ -309,7 +324,8 @@ class _TableJoiner:
         arranged = _rows_in_parent_order(parent.table, piece.table, by_position and parent.in_order)
         if arranged is None:
             return None
-        rows, parent.in_order = arranged
+        rows, parent.in_order, reason = arranged
+        parent.record_join(piece.page, reason)
         parent.table.rows += rows
         return parent
 
@@ -326,6 +342,7 @@ class _TableJoiner:
             return None
         if differing := _add_columns(parent.table, piece.table):
             parent.warnings[TableWarningCode.DIFFERENT_REPEATED_COLUMN].update(differing)
+        parent.record_join(piece.page, TableJoinReason.HORIZONTAL_EQUAL_ROW_COUNT)
         parent.in_order = False  # a later piece without headers may not follow the new columns
         return parent
 
@@ -341,7 +358,7 @@ def _make_rectangular(table: TablePayload) -> list[int]:
     return with_extra_cells
 
 
-def join_tables(pages: list[PageExtraction]) -> tuple[list[TablePayload], list[TableWarning]]:
+def join_tables(pages: list[PageExtraction]) -> tuple[list[UnifiedTable], list[TableWarning]]:
     """Returns the joined tables and their warnings. The pages are not changed."""
     joiner = _TableJoiner()
     pieces = 0

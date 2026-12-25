@@ -231,7 +231,9 @@ async def evaluate(
         pdfs = {case.document_id: pdf_bytes(case, scan) for case in documents}
         digest = hashlib.sha256()
         for case in documents:
-            digest.update(case.model_dump_json().encode())
+            # Keep the dataset v1 checkpoint hash independent of derived table provenance.
+            case_json = case.model_dump_json(exclude={"unified_tables": {"__all__": {"source_pages", "joins"}}})
+            digest.update(case_json.encode())
             digest.update(pdfs[case.document_id])
         identity.update(
             dataset_sha256=digest.hexdigest(),
