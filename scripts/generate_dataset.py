@@ -16,9 +16,12 @@ from docustruct.schemas.document import (
     IdentityCredentialPayload,
     PageExtraction,
     StampSignaturePayload,
+    TableJoin,
+    TableJoinReason,
     TablePayload,
     TableSplitMetadata,
     TableSplitType,
+    UnifiedTable,
 )
 
 
@@ -101,28 +104,40 @@ def cases() -> list[DocumentExtractionResult]:
             filename="split.pdf",
             total_pages=2,
             pages=[table_page(1, first), table_page(2, rest)],
-            unified_tables=[inventory],
+            unified_tables=[
+                UnifiedTable(
+                    **inventory.model_dump(),
+                    source_pages=[1, 2],
+                    joins=[TableJoin(from_page=1, to_page=2, reason=TableJoinReason.MATCHING_HEADERS)],
+                )
+            ],
         ),
         DocumentExtractionResult(
             document_id="wide",
             filename="wide.pdf",
             total_pages=1,
             pages=[table_page(1, left, right)],
-            unified_tables=[scores],
+            unified_tables=[
+                UnifiedTable(
+                    **scores.model_dump(),
+                    source_pages=[1],
+                    joins=[TableJoin(from_page=1, to_page=1, reason=TableJoinReason.HORIZONTAL_EQUAL_ROW_COUNT)],
+                )
+            ],
         ),
         DocumentExtractionResult(
             document_id="adjacent",
             filename="adjacent.pdf",
             total_pages=1,
             pages=[table_page(1, *adjacent)],
-            unified_tables=adjacent,
+            unified_tables=[UnifiedTable(**item.model_dump(), source_pages=[1]) for item in adjacent],
         ),
         DocumentExtractionResult(
             document_id="redacted",
             filename="redacted.pdf",
             total_pages=1,
             pages=[table_page(1, redacted)],
-            unified_tables=[redacted],
+            unified_tables=[UnifiedTable(**redacted.model_dump(), source_pages=[1])],
             has_censored_content=True,
         ),
         DocumentExtractionResult(

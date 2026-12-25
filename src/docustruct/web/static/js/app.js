@@ -89,7 +89,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function handleFileSelection(file) {
         if (!file.name.toLowerCase().endsWith(".pdf")) {
-            showError("Formato Incompatible", "Selecciona exclusivamente un archivo con extensión .pdf.");
+            showError("Unsupported file type", "Select a PDF file.");
             return;
         }
 
@@ -136,8 +136,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
             if (!response.ok) {
                 const errData = await response.json().catch(() => ({}));
-                const message = errData.detail || `Error del servidor HTTP ${response.status}`;
-                showError("Fallo en Análisis Forense", message);
+                const message = errData.detail || `HTTP server error ${response.status}`;
+                showError("Analysis failed", message);
                 return;
             }
 
@@ -149,7 +149,7 @@ document.addEventListener("DOMContentLoaded", () => {
             clearInterval(timerInterval);
             processingState.classList.add("hidden");
             btnProcess.disabled = false;
-            showError("Error de Conectividad", "No se pudo establecer comunicación con el microservicio DocuStruct.");
+            showError("Connection error", "Could not reach DocuStruct.");
             console.error(err);
         }
     });
@@ -162,22 +162,20 @@ document.addEventListener("DOMContentLoaded", () => {
         const data = res.data;
         const metrics = res.metrics;
 
-        // Metadatos y Cabecera de Resultados
         resultDocTitle.textContent = data.filename;
-        resultDocMeta.textContent = `ID: ${data.document_id} &bull; Registro: ${metrics.timestamp.slice(0, 19)}`;
+        resultDocMeta.textContent = `ID: ${data.document_id} &bull; Recorded: ${metrics.timestamp.slice(0, 19)}`;
 
         metricPages.textContent = metrics.total_pages_processed;
         metricDuration.textContent = `${metrics.duration_seconds}s`;
         metricTables.textContent = data.unified_tables.length;
 
-        // Badge de Censura Global con SVG Vectorial
         if (data.has_censored_content) {
             metricCensorshipBadge.className = "px-2.5 py-1 rounded font-medium border bg-amber-950/40 text-amber-300 border-amber-800/60 flex items-center gap-1.5";
             metricCensorshipBadge.innerHTML = `
                 <svg class="w-3.5 h-3.5 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.008v.008H12v-.008z"/>
                 </svg>
-                <span>Censura Detectada</span>
+                <span>Redactions detected</span>
             `;
         } else {
             metricCensorshipBadge.className = "px-2.5 py-1 rounded font-medium border bg-emerald-950/40 text-emerald-300 border-emerald-800/60 flex items-center gap-1.5";
@@ -185,31 +183,24 @@ document.addEventListener("DOMContentLoaded", () => {
                 <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5"/>
                 </svg>
-                <span>Sin Censura</span>
+                <span>No redactions</span>
             `;
         }
 
-        // Contadores de Tabs
         countTables.textContent = data.unified_tables.length;
         countCredentials.textContent = data.extracted_credentials.length;
         countSignatures.textContent = data.extracted_signatures.length;
 
-        // 1. Render Tablas Reconciliadas
         renderTables(data.unified_tables);
 
-        // 2. Render Credenciales
         renderCredentials(data.extracted_credentials);
 
-        // 3. Render Firmas y Metadatos
         renderSignaturesAndMetadata(data.global_metadata, data.extracted_signatures);
 
-        // 4. Render Páginas Secuenciales
         renderPages(data.pages);
 
-        // 5. Render JSON Crudo
         jsonOutput.textContent = JSON.stringify(res, null, 2);
 
-        // Mostrar sección de resultados
         resultsSection.classList.remove("hidden");
         resultsSection.scrollIntoView({ behavior: "smooth" });
     }
@@ -220,7 +211,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!tables || tables.length === 0) {
             tablesContainer.innerHTML = `
                 <div class="p-8 text-center rounded-lg bg-zinc-900/30 border border-zinc-800 text-zinc-500 text-xs font-mono">
-                    No se detectaron estructuras tabulares en el documento.
+                    No tables found.
                 </div>
             `;
             return;
@@ -233,25 +224,33 @@ document.addEventListener("DOMContentLoaded", () => {
             const meta = tbl.split_metadata || {};
             let splitBadge = "";
             if (meta.is_continuation) {
-                splitBadge = `<span class="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700 font-mono text-[10px]">Reconciliada (${meta.split_type || "Continuación"})</span>`;
+                splitBadge = `<span class="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300
+                    border border-zinc-700 font-mono text-[10px]">Joined (${meta.split_type || "Continuation"})</span>`;
             }
 
             const headerHtml = `
                 <div class="px-4 py-3 bg-zinc-950/80 border-b border-zinc-800 flex items-center justify-between flex-wrap gap-2">
                     <div class="flex items-center gap-2">
-                        <span class="text-[11px] font-mono font-semibold text-zinc-400 bg-zinc-800/80 px-2 py-0.5 rounded">Tabla #${idx + 1}</span>
-                        <h4 class="text-xs font-semibold text-zinc-100 font-mono">${escapeHtml(tbl.caption || meta.table_id || "Estructura Tabular")}</h4>
+                        <span class="text-[11px] font-mono font-semibold text-zinc-400
+                            bg-zinc-800/80 px-2 py-0.5 rounded">
+                            Table #${idx + 1}
+                        </span>
+                        <h4 class="text-xs font-semibold text-zinc-100 font-mono">
+                            ${escapeHtml(tbl.caption || meta.table_id || "Table")}
+                        </h4>
                     </div>
                     <div class="flex items-center gap-2">
                         ${splitBadge}
-                        <span class="text-xs font-mono text-zinc-400">${tbl.rows ? tbl.rows.length : 0} filas &bull; ${tbl.headers ? tbl.headers.length : 0} cols</span>
+                        <span class="text-xs font-mono text-zinc-400">
+                            ${tbl.rows ? tbl.rows.length : 0} rows &bull;
+                            ${tbl.headers ? tbl.headers.length : 0} cols
+                        </span>
                     </div>
                 </div>
             `;
 
             let tableHtml = `<div class="overflow-x-auto custom-scrollbar"><table class="w-full text-left text-xs text-zinc-300">`;
             
-            // Encabezados
             if (tbl.headers && tbl.headers.length > 0) {
                 tableHtml += `<thead class="bg-zinc-950 text-zinc-400 font-mono text-[11px] border-b border-zinc-800"><tr>`;
                 tbl.headers.forEach(h => {
@@ -260,7 +259,6 @@ document.addEventListener("DOMContentLoaded", () => {
                 tableHtml += `</tr></thead>`;
             }
 
-            // Filas
             tableHtml += `<tbody class="divide-y divide-zinc-800/60 font-mono text-xs">`;
             if (tbl.rows && tbl.rows.length > 0) {
                 tbl.rows.forEach(row => {
@@ -279,7 +277,8 @@ document.addEventListener("DOMContentLoaded", () => {
                     tableHtml += `</tr>`;
                 });
             } else {
-                tableHtml += `<tr><td colspan="${tbl.headers.length}" class="px-4 py-3 text-center text-zinc-600">Sin filas registradas</td></tr>`;
+                tableHtml += `<tr><td colspan="${tbl.headers.length}"
+                    class="px-4 py-3 text-center text-zinc-600">No rows</td></tr>`;
             }
             tableHtml += `</tbody></table></div>`;
 
@@ -294,7 +293,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!creds || creds.length === 0) {
             credentialsContainer.innerHTML = `
                 <div class="col-span-full p-8 text-center rounded-lg bg-zinc-900/30 border border-zinc-800 text-zinc-500 text-xs font-mono">
-                    No se detectaron cédulas de identidad ni carnets en el documento.
+                    No identity documents found.
                 </div>
             `;
             return;
@@ -305,7 +304,8 @@ document.addEventListener("DOMContentLoaded", () => {
             card.className = "bg-zinc-900/50 border border-zinc-800 rounded-lg p-4 space-y-3 relative overflow-hidden shadow-sm";
 
             const censoredBanner = c.is_censored
-                ? `<span class="absolute top-3 right-3 px-2 py-0.5 rounded bg-red-950/60 text-red-300 border border-red-800/70 text-[10px] font-mono uppercase font-bold">Censurado</span>`
+                ? `<span class="absolute top-3 right-3 px-2 py-0.5 rounded bg-red-950/60 text-red-300
+                    border border-red-800/70 text-[10px] font-mono uppercase font-bold">Redacted</span>`
                 : "";
 
             card.innerHTML = `
@@ -318,26 +318,30 @@ document.addEventListener("DOMContentLoaded", () => {
                         </svg>
                     </div>
                     <div>
-                        <span class="text-[10px] font-mono uppercase text-zinc-400 font-semibold">${escapeHtml(c.credential_type || "Credencial")}</span>
-                        <h4 class="text-xs font-semibold text-zinc-100 font-mono">${escapeHtml(c.full_name || "Nombre no consignado")}</h4>
+                        <span class="text-[10px] font-mono uppercase text-zinc-400 font-semibold">
+                            ${escapeHtml(c.credential_type || "Credential")}
+                        </span>
+                        <h4 class="text-xs font-semibold text-zinc-100 font-mono">
+                            ${escapeHtml(c.full_name || "Name unavailable")}
+                        </h4>
                     </div>
                 </div>
 
                 <div class="grid grid-cols-2 gap-2 text-xs pt-2.5 border-t border-zinc-800/80 font-mono">
                     <div>
-                        <span class="text-zinc-500 block text-[10px]">Identificador:</span>
+                        <span class="text-zinc-500 block text-[10px]">Identifier:</span>
                         <strong class="text-zinc-200">${escapeHtml(c.id_number || "N/A")}</strong>
                     </div>
                     <div>
-                        <span class="text-zinc-500 block text-[10px]">Nacionalidad:</span>
+                        <span class="text-zinc-500 block text-[10px]">Nationality:</span>
                         <span class="text-zinc-200">${escapeHtml(c.nationality || "N/A")}</span>
                     </div>
                     <div>
-                        <span class="text-zinc-500 block text-[10px]">Emisión:</span>
+                        <span class="text-zinc-500 block text-[10px]">Issued:</span>
                         <span class="text-zinc-400">${escapeHtml(c.issue_date || "N/A")}</span>
                     </div>
                     <div>
-                        <span class="text-zinc-500 block text-[10px]">Vencimiento:</span>
+                        <span class="text-zinc-500 block text-[10px]">Expires:</span>
                         <span class="text-zinc-400">${escapeHtml(c.expiry_date || "N/A")}</span>
                     </div>
                 </div>
@@ -347,32 +351,30 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function renderSignaturesAndMetadata(metadata, signatures) {
-        // Metadatos globales
         globalMetadataContent.innerHTML = `
             <div>
-                <span class="text-zinc-500 block text-[11px]">Título Oficial:</span>
-                <strong class="text-zinc-100 text-xs">${escapeHtml(metadata.document_title || "No consignado")}</strong>
+                <span class="text-zinc-500 block text-[11px]">Official title:</span>
+                <strong class="text-zinc-100 text-xs">${escapeHtml(metadata.document_title || "Unavailable")}</strong>
             </div>
             <div>
-                <span class="text-zinc-500 block text-[11px]">Folio o N° Expediente:</span>
+                <span class="text-zinc-500 block text-[11px]">File number:</span>
                 <strong class="text-zinc-200 font-mono text-xs">${escapeHtml(metadata.folio_or_id || "N/A")}</strong>
             </div>
             <div>
-                <span class="text-zinc-500 block text-[11px]">Entidad Emisora:</span>
-                <span class="text-zinc-300 text-xs">${escapeHtml(metadata.issuing_entity || "No consignada")}</span>
+                <span class="text-zinc-500 block text-[11px]">Issuer:</span>
+                <span class="text-zinc-300 text-xs">${escapeHtml(metadata.issuing_entity || "Unavailable")}</span>
             </div>
             <div>
-                <span class="text-zinc-500 block text-[11px]">Fecha del Documento:</span>
+                <span class="text-zinc-500 block text-[11px]">Document date:</span>
                 <span class="text-zinc-300 text-xs">${escapeHtml(metadata.document_date || "N/A")}</span>
             </div>
         `;
 
-        // Firmas y Sellos
         signaturesContainer.innerHTML = "";
         if (!signatures || signatures.length === 0) {
             signaturesContainer.innerHTML = `
                 <div class="col-span-full p-6 text-center rounded-lg bg-zinc-900/30 border border-zinc-800 text-zinc-500 text-xs font-mono">
-                    No se detectaron firmas ni sellos en el documento analizado.
+                    No signatures or stamps found.
                 </div>
             `;
             return;
@@ -383,16 +385,26 @@ document.addEventListener("DOMContentLoaded", () => {
             card.className = "bg-zinc-900/50 border border-zinc-800 rounded-lg p-3.5 space-y-2 text-xs";
 
             let tagsHtml = "";
-            if (s.has_physical_signature) tagsHtml += `<span class="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700 text-[10px] font-mono">Firma Manuscrita</span> `;
-            if (s.has_stamp_or_seal) tagsHtml += `<span class="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700 text-[10px] font-mono">Sello / Timbre</span> `;
-            if (s.is_digital_certificate) tagsHtml += `<span class="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700 text-[10px] font-mono">Certificado Digital</span> `;
+            const tagClass =
+                "px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700 text-[10px] font-mono";
+            if (s.has_physical_signature) {
+                tagsHtml += `<span class="${tagClass}">Handwritten signature</span> `;
+            }
+            if (s.has_stamp_or_seal) {
+                tagsHtml += `<span class="${tagClass}">Stamp or seal</span> `;
+            }
+            if (s.is_digital_certificate) {
+                tagsHtml += `<span class="${tagClass}">Digital certificate</span> `;
+            }
 
             card.innerHTML = `
                 <div class="flex items-center justify-between">
-                    <strong class="text-zinc-100 text-xs font-semibold">${escapeHtml(s.signer_name || "Firmante no identificado")}</strong>
+                    <strong class="text-zinc-100 text-xs font-semibold">
+                        ${escapeHtml(s.signer_name || "Unknown signer")}
+                    </strong>
                     <div class="flex gap-1">${tagsHtml}</div>
                 </div>
-                <p class="text-zinc-400 text-[11px]">${escapeHtml(s.signer_role_or_title || "Cargo no especificado")}</p>
+                <p class="text-zinc-400 text-[11px]">${escapeHtml(s.signer_role_or_title || "Role unavailable")}</p>
                 ${s.stamp_text ? `<p class="p-2 rounded bg-zinc-950 border border-zinc-800/90 text-zinc-300 text-[11px] font-mono">"${escapeHtml(s.stamp_text)}"</p>` : ""}
             `;
             signaturesContainer.appendChild(card);
@@ -413,7 +425,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         <svg class="w-4 h-4 text-amber-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.008v.008H12v-.008z"/>
                         </svg>
-                        <span><strong>Anomalías Visuales:</strong> ${p.visual_anomalies.map(escapeHtml).join(", ")}</span>
+                        <span><strong>Visual anomalies:</strong> ${p.visual_anomalies.map(escapeHtml).join(", ")}</span>
                     </div>
                 `;
             }
@@ -431,7 +443,6 @@ document.addEventListener("DOMContentLoaded", () => {
                             <span class="text-zinc-500 font-semibold">#${b.reading_order_index}</span>
                             <span class="px-2 py-0.5 rounded text-[10px] font-medium ${badgeColor}">${escapeHtml(b.block_type)}</span>
                         </div>
-                        <span class="text-zinc-500 text-[11px]">Confianza: ${(b.confidence * 100).toFixed(0)}%</span>
                     </div>
                 `;
             });
@@ -439,8 +450,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
             pageCard.innerHTML = `
                 <div class="flex items-center justify-between border-b border-zinc-800 pb-2">
-                    <h4 class="text-xs font-semibold text-zinc-100 font-mono">Página ${p.page_number}</h4>
-                    <span class="text-xs font-mono text-zinc-500">${p.blocks.length} bloques clasificados</span>
+                    <h4 class="text-xs font-semibold text-zinc-100 font-mono">Page ${p.page_number}</h4>
+                    <span class="text-xs font-mono text-zinc-500">${p.blocks.length} classified blocks</span>
                 </div>
                 ${p.page_summary ? `<p class="text-xs text-zinc-300 italic">${escapeHtml(p.page_summary)}</p>` : ""}
                 ${anomaliesHtml}
@@ -486,11 +497,11 @@ document.addEventListener("DOMContentLoaded", () => {
     btnCopyJson.addEventListener("click", () => {
         if (!lastResultPayload) return;
         navigator.clipboard.writeText(JSON.stringify(lastResultPayload, null, 2)).then(() => {
-            copyBtnText.textContent = "¡Copiado!";
+            copyBtnText.textContent = "Copied!";
             setTimeout(() => {
-                copyBtnText.textContent = "Copiar JSON";
+                copyBtnText.textContent = "Copy JSON";
             }, 2000);
-        }).catch(err => console.error("Error al copiar al portapapeles:", err));
+        }).catch(err => console.error("Could not copy to clipboard", err));
     });
 
     // =================================================================

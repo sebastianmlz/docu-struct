@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import pytest
 
-from docustruct.schemas.document import CENSORED_SENTINEL, BlockType, DocumentExtractionResult
+from docustruct.schemas.document import CENSORED_SENTINEL, BlockType, DocumentExtractionResult, UnifiedTable
 from docustruct.services.postprocessor import DocumentPostprocessor
 from scripts.evaluation import score_case
 from scripts.generate_dataset import cases
@@ -34,7 +34,12 @@ def test_join_with_new_ids_and_a_typo(name: str, raw: int, unified: int) -> None
 def test_separate_or_dropped_fragments(name: str) -> None:
     expected = answer(name)
     actual = expected.model_copy(deep=True)
-    actual.unified_tables = [b.table_data for p in actual.pages for b in p.blocks if b.table_data]
+    actual.unified_tables = [
+        UnifiedTable(**block.table_data.model_dump(), source_pages=[page.page_number])
+        for page in actual.pages
+        for block in page.blocks
+        if block.table_data
+    ]
     for count in (2, 1, 0):
         actual.unified_tables = actual.unified_tables[:count]
         result = score_case(expected, actual)["end_to_end"]

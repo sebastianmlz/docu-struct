@@ -1,5 +1,6 @@
 """Score the synthetic dataset without reading files or calling a model."""
 
+from collections.abc import Sequence
 from itertools import combinations
 
 from docustruct.schemas.document import (
@@ -18,7 +19,7 @@ def _positions(document: DocumentExtractionResult, raw: bool) -> tuple[Positions
     cells: Positions = {}
     fields: Positions = {}
 
-    def collect(page: int, tables: list[TablePayload], cards: list[IdentityCredentialPayload]) -> None:
+    def collect(page: int, tables: Sequence[TablePayload], cards: list[IdentityCredentialPayload]) -> None:
         for index, table in enumerate(tables):
             rows: list[list[str | None]] = [list(table.headers), *table.rows]
             for row, values in enumerate(rows):

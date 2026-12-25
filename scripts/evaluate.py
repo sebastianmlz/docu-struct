@@ -231,7 +231,18 @@ async def evaluate(
         pdfs = {case.document_id: pdf_bytes(case, scan) for case in documents}
         digest = hashlib.sha256()
         for case in documents:
-            digest.update(case.model_dump_json().encode())
+            # Dataset v1 hashed the default confidence after block_type and had no table provenance.
+            legacy = case.model_dump(mode="json", exclude={"unified_tables": {"__all__": {"source_pages", "joins"}}})
+            for page in legacy["pages"]:
+                for index, block in enumerate(page["blocks"]):
+                    page["blocks"][index] = {
+                        "reading_order_index": block["reading_order_index"],
+                        "block_type": block["block_type"],
+                        "confidence": 1.0,
+                        **block,
+                    }
+            case_json = json.dumps(legacy, ensure_ascii=False, separators=(",", ":"))
+            digest.update(case_json.encode())
             digest.update(pdfs[case.document_id])
         identity.update(
             dataset_sha256=digest.hexdigest(),

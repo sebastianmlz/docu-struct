@@ -496,6 +496,7 @@ def test_tables_that_are_not_joined_are_rectangular_too():
     assert [t.headers for t in result.unified_tables] == [["A", "B", "Col_3"], ["C", "Col_2"]]
     assert warnings_of(result) == [
         {"code": "extra_cells", "table_id": "t1", "rows": [1]},
+        {"code": "join_rejected", "table_id": "t2", "rows": []},
         {"code": "extra_cells", "table_id": "t2", "rows": [0]},
     ]
 
@@ -710,7 +711,7 @@ def test_parts_with_nothing_in_them_are_kept_or_skipped():
     result = join(page(1, table(HEADERS, [ROW_1])), empty)
 
     assert rows_of(result) == [[ROW_1], []]
-    assert warnings_of(result) == []
+    assert warnings_of(result) == [warning("join_rejected", [], "t2")]
 
 
 # Halves of a wide table
@@ -754,7 +755,7 @@ def test_other_separate_tables_are_not_reported_as_uneven(pages):
     result = join(*[page(number, *part) for number, part in enumerate(pages, start=1)])
 
     assert len(result.unified_tables) == 2
-    assert warnings_of(result) == []
+    assert warnings_of(result) == [warning("join_rejected", [], "t2")]
 
 
 @pytest.mark.parametrize(
