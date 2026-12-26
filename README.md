@@ -4,6 +4,22 @@ A service that reads PDFs of 1 to 10 pages and returns their content as JSON: ta
 
 I built it for scanned documents that mix several things: for example, an official resolution with a table that continues on the next page, a photocopy of an ID card in the middle and a signature with a stamp at the end.
 
+## Upload privacy
+
+**Use only synthetic PDFs without personal or confidential data in the public demo.**
+DocuStruct renders PDFs in memory. On a cache miss, it sends images of entire pages to the configured
+model provider for extraction. The provider's data use and retention policies apply.
+If you enable LangSmith tracing, traces may also include page images and extracted content.
+Leave tracing off for a public demo.
+
+By default, each process caches up to 50 complete results in memory (`CACHE_MAX_ENTRIES`).
+Results are valid for one hour (`CACHE_TTL_SECONDS=3600`). The cache checks expiry on lookup,
+so expired results can remain in memory until lookup, eviction, cache clearing or process exit.
+Visitors who upload identical PDF bytes with the same settings can receive the same cached result,
+including the first visitor's filename. Set `CACHE_ENABLED=false` for a public demo.
+The optional [daily limit](#daily-document-limit)
+stores IP-derived counters in SQLite.
+
 ## How it works
 
 ```mermaid
@@ -87,7 +103,7 @@ With Docker:
 docker compose up -d --build
 ```
 
-Then open http://localhost:8000 to use the web interface (in Spanish), or http://localhost:8000/docs to try the API.
+Then open http://localhost:8000 to use the web interface, or http://localhost:8000/docs to try the API.
 
 ## API
 
@@ -150,13 +166,13 @@ Use the stable `code` for program logic. The English `message` may change.
 | 405 | `method_not_allowed` |
 | 413 | `file_too_large` |
 | 422 | `validation_error` |
-| 429 | `rate_limit_exceeded` |
+| 429 | `rate_limit_exceeded`, `daily_limit_exceeded` |
 | 500 | `internal_error` |
 | 502 | `extraction_failed` |
-| 503 | `server_busy`, `model_not_configured` |
+| 503 | `server_busy`, `model_not_configured`, `quota_unavailable` |
 | 504 | `processing_timeout` |
 
-Other framework errors use `http_error`. For `rate_limit_exceeded` and `server_busy`, the
+Other framework errors use `http_error`. For both 429 errors, `server_busy` and `quota_unavailable`, the
 `Retry-After` header gives the time to wait in seconds.
 
 If only some pages fail, HTTP 200 returns `status: partial_success`. Each failed page adds a
@@ -173,6 +189,20 @@ The service accepts files from anyone, so:
 - The Docker image runs as a non-root user.
 
 The limit per IP uses the address of the connection and ignores headers such as `X-Forwarded-For`, which any client can write. Behind a reverse proxy, that address is the proxy's, so all clients share one limit. In that case, set `CLIENT_IP_HEADER` to the header that your proxy sets, for example `X-Forwarded-For`, `X-Real-IP` or `CF-Connecting-IP`. If the header holds a list, the service uses the last value, which the nearest proxy added. If the header is missing or empty, it uses the address of the connection. Set it only when every request comes through that proxy. Uvicorn runs with `--no-proxy-headers`, so this setting is the only one that decides.
+
+### Daily document limit
+
+Set `DAILY_DOCUMENT_LIMIT` to a positive number of processing attempts per IP across both upload endpoints.
+The default is 0 (disabled). Cache hits are free. Once a processing slot is reserved and the quota check
+succeeds, the attempt counts even if extraction fails. The limit resets at midnight UTC.
+
+Set `DAILY_QUOTA_DB` (default `var/quota.sqlite3`) to a file in a writable, persistent directory
+shared by all workers on one host. Separate databases enforce separate limits. Behind a proxy, configure
+`CLIENT_IP_HEADER` as described above only if the proxy controls that header and clients cannot bypass it.
+
+SQLite stores the UTC date, a SHA-256 hash of the date and client IP, and the attempt count.
+The hash can still identify an IP by comparison. The next successful quota check removes rows from earlier days.
+If the database is unavailable, the service rejects new processing attempts with `quota_unavailable`.
 
 ## Tests and CI
 

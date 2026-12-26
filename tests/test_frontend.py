@@ -1,5 +1,7 @@
 """Integration tests for frontend templates, static assets, and UI context."""
 
+from html.parser import HTMLParser
+
 from fastapi.testclient import TestClient
 
 from docustruct.main import app
@@ -25,6 +27,63 @@ def test_home_page_contains_expected_model_and_reasoning_context():
     assert "DocuStruct" in response.text
     assert 'id="dropzone"' in response.text
     assert 'id="resultsSection"' in response.text
+
+
+class UploadParser(HTMLParser):
+    void_tags = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.elements: list[str] = []
+        self.notice: list[str] = []
+        self.in_notice = False
+        self.hidden: list[bool] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        element = attributes.get("id")
+        if element in {"uploadSection", "uploadPrivacy", "dropzone", "fileInput"}:
+            self.elements.append(element)
+        if element == "uploadPrivacy":
+            assert tag == "p"
+            self.in_notice = True
+        if tag not in self.void_tags:
+            style = "".join((attributes.get("style") or "").lower().split())
+            self.hidden.append(
+                tag in {"script", "style", "template", "head"}
+                or "hidden" in attributes
+                or "x-cloak" in attributes
+                or attributes.get("aria-hidden") == "true"
+                or not {"hidden", "invisible"}.isdisjoint((attributes.get("class") or "").split())
+                or "display:none" in style
+                or "visibility:hidden" in style
+            )
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag not in self.void_tags:
+            self.hidden.pop()
+        if tag == "p":
+            self.in_notice = False
+
+    def handle_data(self, data: str) -> None:
+        if self.in_notice and not any(self.hidden):
+            self.notice.append(data)
+
+
+def test_upload_notice_precedes_file_selection():
+    upload = UploadParser()
+    upload.feed(client.get("/").text)
+    assert upload.elements == ["uploadSection", "uploadPrivacy", "dropzone", "fileInput"]
+    notice = " ".join("".join(upload.notice).split())
+    assert "Use only synthetic PDFs" in notice
+    assert "without personal or confidential data" in notice
+    assert "processes PDFs in memory" in notice
+    assert "sends page images to the configured model provider" in notice
+    assert "provider's data policies apply" in notice
+    assert "cache extracted results" in notice
+    assert "visitors who upload identical files" in notice
+    assert "tracing" in notice
+    assert "Daily limits may store a hash of your IP address and the date" in notice
 
 
 def test_static_css_asset_is_served():
