@@ -143,6 +143,7 @@ class InMemoryRateLimiter:
 
 
 rate_limiter = InMemoryRateLimiter()
+export_rate_limiter = InMemoryRateLimiter()
 
 
 class ConcurrencyGuard:

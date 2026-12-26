@@ -153,6 +153,10 @@ curl --fail --output table.xlsx http://localhost:8000/api/v1/tables/export/xlsx 
 For CSV, change both occurrences of `xlsx` to `csv`. Excel files store all cells as text.
 CSV adds a leading apostrophe to values that could be read as formulas.
 
+CSV and XLSX share a limit of 10 requests per IP in any 60 seconds per worker.
+Set `RATE_LIMIT_EXPORT_PER_MINUTE` to a value from 1 to 120 to change it.
+Document processing has a separate rate limit.
+
 ### Live progress
 
 Use the same multipart `file` field. The `-N` option makes curl print each event as it arrives.
@@ -185,7 +189,7 @@ Use the stable `code` for program logic. The English `message` may change.
 | 405 | `method_not_allowed` |
 | 413 | `file_too_large`, `table_too_large` |
 | 422 | `validation_error`, `excel_limit_exceeded` |
-| 429 | `rate_limit_exceeded`, `daily_limit_exceeded` |
+| 429 | `rate_limit_exceeded` (processing or export), `daily_limit_exceeded` (processing only) |
 | 500 | `internal_error` |
 | 502 | `extraction_failed` |
 | 503 | `server_busy`, `model_not_configured`, `quota_unavailable` |

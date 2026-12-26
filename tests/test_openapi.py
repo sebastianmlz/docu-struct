@@ -55,7 +55,7 @@ def test_openapi_describes_every_endpoint_and_response():
         ("/api/v1/documents/process", "post"): {"200", "400", "413", "422", "429", "500", "502", "503", "504"},
         ("/api/v1/documents/process/stream", "post"): {"200", "400", "413", "422", "429", "500", "503"},
         ("/api/v1/health", "get"): {"200", "500"},
-        ("/api/v1/tables/export/{format}", "post"): {"200", "413", "422", "500"},
+        ("/api/v1/tables/export/{format}", "post"): {"200", "413", "422", "429", "500"},
         ("/metrics", "get"): {"200", "404", "500"},
         ("/api/v1/telemetry", "get"): {"200", "404", "500"},
     }
@@ -96,6 +96,7 @@ def test_openapi_describes_every_endpoint_and_response():
     assert "Retry-After" in stream_responses["503"]["headers"]
 
     export = spec["paths"]["/api/v1/tables/export/{format}"]["post"]
+    assert "Retry-After" in export["responses"]["429"]["headers"]
     assert export["requestBody"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/TablePayload"
     }
