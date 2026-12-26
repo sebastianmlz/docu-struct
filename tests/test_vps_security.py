@@ -45,7 +45,7 @@ def test_magic_bytes_rejects_html_and_text():
     fake_html = b"<!DOCTYPE html><html><head><title>Phishing</title></head></html>"
     with pytest.raises(InvalidPDFMagicBytesError) as exc_info:
         validate_pdf_magic_bytes(fake_html)
-    assert "no contiene la firma binaria requerida" in str(exc_info.value)
+    assert "lacks the required PDF signature" in str(exc_info.value)
 
     fake_text = b"Nombre,Sueldo,Cargo\nJuan,1000,Analista"
     with pytest.raises(InvalidPDFMagicBytesError):
@@ -65,7 +65,10 @@ def test_process_endpoint_rejects_fake_pdf_magic_bytes():
         files={"file": ("malware.pdf", fake_payload, "application/pdf")},
     )
     assert response.status_code == 400
-    assert "firma binaria requerida" in response.json()["detail"]
+    assert response.json() == {
+        "code": "invalid_pdf_signature",
+        "message": "The file lacks the required PDF signature (%PDF-).",
+    }
 
 
 @pytest.fixture(scope="module")
@@ -91,7 +94,7 @@ def test_process_long_filename_rejects_pdf_at_cutoff(upload_pdf):
         response = client.post("/api/v1/documents/process", files={"file": (name, upload_pdf, "application/pdf")})
 
     assert response.status_code == 400
-    assert "Se requiere un archivo PDF (.pdf)" in response.json()["detail"]
+    assert response.json() == {"code": "invalid_file_type", "message": "A PDF file (.pdf) is required."}
     extract.assert_not_called()
 
 
@@ -169,7 +172,7 @@ def test_process_endpoint_rate_limiting_enforced(monkeypatch):
         headers=headers,
     )
     assert response.status_code == 429
-    assert "Límite de procesamiento excedido" in response.json()["detail"]
+    assert response.json() == {"code": "rate_limit_exceeded", "message": "The processing rate limit was exceeded."}
     assert "Retry-After" in response.headers
 
 
@@ -226,7 +229,7 @@ async def test_concurrency_guard_saturation():
         with pytest.raises(ServerCapacityExceededError) as exc_info:
             async with strict_guard.acquire_slot():
                 pass
-        assert "capacidad máxima simultánea" in str(exc_info.value)
+        assert "All processing slots are in use" in str(exc_info.value)
 
     assert strict_guard.active_jobs == 0
     async with strict_guard.acquire_slot():
@@ -245,7 +248,7 @@ def test_pixel_bomb_dimension_rejection():
     with pytest.raises(PageDimensionExceededError) as exc_info:
         service.convert(giant_pdf_bytes)
 
-    assert "excede las dimensiones máximas permitidas" in str(exc_info.value)
+    assert "exceeds the maximum dimensions" in str(exc_info.value)
 
 
 def test_advanced_security_headers_and_csp():

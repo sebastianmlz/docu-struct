@@ -44,6 +44,9 @@ def test_partial_result_preserves_page_gaps_and_only_complete_retry_is_cached(mo
     assert "private provider text" not in response.text
     result = response.json()
     assert result["status"] == "partial_success"
+    assert result["errors"] == [
+        {"code": "page_extraction_failed", "message": f"Could not extract page {number}."} for number in (2, 4)
+    ]
     data = result["data"]
     assert data["failed_pages"] == [2, 4]
     assert [page["page_number"] for page in data["pages"]] == [1, 3]
@@ -56,6 +59,7 @@ def test_partial_result_preserves_page_gaps_and_only_complete_retry_is_cached(mo
         assert retry.status_code == 200
         assert retry.headers["X-Cache-Status"] == cache_status
         assert retry.json()["status"] == "success"
+        assert retry.json()["errors"] == []
         assert retry.json()["data"]["failed_pages"] == []
         assert retry.json()["data"]["total_pages"] == 4
         assert mock.await_count == 8
@@ -67,5 +71,6 @@ def test_all_pages_failed_returns_safe_error(monkeypatch, caplog):
     files = {"file": ("synthetic.pdf", create_synthetic_pdf(2), "application/pdf")}
     response = client.post(PROCESS, files=files)
     assert response.status_code == 502
+    assert response.json() == {"code": "extraction_failed", "message": "Could not extract any pages."}
     assert "private provider text" not in response.text
     assert "private provider text" not in caplog.text

@@ -136,7 +136,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
             if (!response.ok) {
                 const errData = await response.json().catch(() => ({}));
-                const message = errData.detail || `HTTP server error ${response.status}`;
+                const message = errData.message || `HTTP server error ${response.status}`;
                 showError("Analysis failed", message);
                 return;
             }
@@ -144,6 +144,9 @@ document.addEventListener("DOMContentLoaded", () => {
             const result = await response.json();
             lastResultPayload = result;
             renderResults(result);
+            if (result.status === "partial_success") {
+                showError(result.message, result.errors.map(error => error.message).join(" "));
+            }
 
         } catch (err) {
             clearInterval(timerInterval);

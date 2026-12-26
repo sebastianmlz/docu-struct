@@ -115,6 +115,31 @@ Inside `data`, the response has:
 
 Next to `data`, `metrics` says how many pages were processed, how long it took and which model was used.
 
+### Errors
+
+HTTP errors return JSON such as `{"code":"empty_file","message":"The uploaded file is empty."}`.
+Use the stable `code` for program logic. The English `message` may change.
+
+| HTTP status | Codes |
+| --- | --- |
+| 400 | `invalid_file_type`, `upload_read_failed`, `empty_file`, `invalid_pdf_signature`, `corrupt_pdf`, `empty_pdf`, `page_limit_exceeded`, `page_too_large`, `cors_denied` |
+| 404 | `not_found`, `metrics_disabled` |
+| 405 | `method_not_allowed` |
+| 413 | `file_too_large` |
+| 422 | `validation_error` |
+| 429 | `rate_limit_exceeded` |
+| 500 | `internal_error` |
+| 502 | `extraction_failed` |
+| 503 | `server_busy`, `model_not_configured` |
+| 504 | `processing_timeout` |
+
+Other framework errors use `http_error`. For `rate_limit_exceeded` and `server_busy`, the
+`Retry-After` header gives the time to wait in seconds.
+
+If only some pages fail, HTTP 200 returns `status: partial_success`. Each failed page adds a
+`page_extraction_failed` code and message to `errors`, in the same order as `data.failed_pages`.
+Page numbers start at 1. A complete result has an empty `errors` list.
+
 ## Limits and security
 
 The service accepts files from anyone, so:

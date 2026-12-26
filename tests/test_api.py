@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from docustruct.core.security import ServerCapacityExceededError
 from docustruct.main import app
 from docustruct.schemas.document import (
     BlockType,
@@ -18,12 +19,12 @@ from docustruct.schemas.document import (
     TablePayload,
     TableSplitMetadata,
 )
+from docustruct.services.pdf_converter import CorruptPDFError, EmptyPDFError, PageDimensionExceededError
 
 client = TestClient(app)
 
 
 def create_synthetic_pdf(num_pages: int = 1) -> bytes:
-    """Helper que crea un PDF sintético de N páginas en memoria para pruebas."""
     doc = pdfium.PdfDocument.new()
     for _ in range(num_pages):
         doc.new_page(595, 842)
@@ -34,7 +35,6 @@ def create_synthetic_pdf(num_pages: int = 1) -> bytes:
 
 
 def test_health_check_endpoint():
-    """Valida el endpoint GET /api/v1/health."""
     response = client.get("/api/v1/health")
     assert response.status_code == 200
     data = response.json()
@@ -44,7 +44,6 @@ def test_health_check_endpoint():
 
 
 def test_web_home_endpoint():
-    """Valida que el endpoint GET / sirva la página Jinja2 con Tailwind."""
     response = client.get("/")
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
@@ -52,28 +51,27 @@ def test_web_home_endpoint():
 
 
 def test_process_invalid_file_extension():
-    """Valida que subir un archivo que no sea .pdf retorne HTTP 400."""
     response = client.post(
         "/api/v1/documents/process",
-        files={"file": ("documento.txt", b"Texto plano", "text/plain")},
+        files={"file": ("documento.txt", b"Plain text", "text/plain")},
     )
     assert response.status_code == 400
-    assert "Se requiere un archivo PDF (.pdf)" in response.json()["detail"]
+    assert response.json() == {"code": "invalid_file_type", "message": "A PDF file (.pdf) is required."}
 
 
 def test_process_corrupt_pdf_file():
-    """Valida que un PDF corrupto sea rechazado con HTTP 400 Fail-Fast."""
     response = client.post(
         "/api/v1/documents/process",
-        files={"file": ("corrupto.pdf", b"PDF Falso que no tiene cabecera ni nada", "application/pdf")},
+        files={"file": ("corrupto.pdf", b"Fake PDF without a header", "application/pdf")},
     )
     assert response.status_code == 400
-    detail = response.json()["detail"]
-    assert "no es un PDF válido" in detail or "firma binaria" in detail
+    assert response.json() == {
+        "code": "invalid_pdf_signature",
+        "message": "The file lacks the required PDF signature (%PDF-).",
+    }
 
 
 def test_process_exceeds_max_pages_limit():
-    """Valida el rechazo de documentos que superan el límite de páginas."""
     pdf_bytes = create_synthetic_pdf(num_pages=6)
 
     with patch("docustruct.core.config.settings.MAX_PAGES_PER_DOCUMENT", 5):
@@ -82,12 +80,11 @@ def test_process_exceeds_max_pages_limit():
             files={"file": ("largo.pdf", pdf_bytes, "application/pdf")},
         )
         assert response.status_code == 400
-        assert "superando el límite máximo permitido de 5" in response.json()["detail"]
+        assert response.json() == {"code": "page_limit_exceeded", "message": "The PDF exceeds the limit of 5 pages."}
 
 
 @pytest.mark.asyncio
 async def test_process_valid_pdf_end_to_end_mocked():
-    """Valida el flujo completo de POST /api/v1/documents/process con inferencia mockeada."""
     pdf_bytes = create_synthetic_pdf(num_pages=2)
 
     mock_page_1 = PageExtraction(
@@ -96,13 +93,13 @@ async def test_process_valid_pdf_end_to_end_mocked():
             DocumentBlock(
                 reading_order_index=1,
                 block_type=BlockType.HEADER_METADATA,
-                header_data=HeaderMetadataPayload(document_title="Acta Notarial"),
+                header_data=HeaderMetadataPayload(document_title="Notarial record"),
             ),
             DocumentBlock(
                 reading_order_index=2,
                 block_type=BlockType.TABLE,
                 table_data=TablePayload(
-                    headers=["Nro", "Descripción"],
+                    headers=["Nro", "Description"],
                     rows=[["1", "Item A"]],
                     split_metadata=TableSplitMetadata(
                         table_id="tab_1",
@@ -120,7 +117,7 @@ async def test_process_valid_pdf_end_to_end_mocked():
                 reading_order_index=1,
                 block_type=BlockType.TABLE,
                 table_data=TablePayload(
-                    headers=["Nro", "Descripción"],
+                    headers=["Nro", "Description"],
                     rows=[["2", "Item B"]],
                     split_metadata=TableSplitMetadata(
                         table_id="tab_1_cont",
@@ -154,42 +151,39 @@ async def test_process_valid_pdf_end_to_end_mocked():
         assert data["metrics"]["total_pages_processed"] == 2
         assert data["metrics"]["duration_seconds"] >= 0.0
 
-        # Validar postprocesamiento en el resultado final
+        # Check the final result.
         doc_data = data["data"]
         assert doc_data["filename"] == "acta_notarial.pdf"
-        assert doc_data["global_metadata"]["document_title"] == "Acta Notarial"
+        assert doc_data["global_metadata"]["document_title"] == "Notarial record"
         assert len(doc_data["extracted_credentials"]) == 1
         assert doc_data["extracted_credentials"][0]["full_name"] == "Sebastián González"
 
-        # Validar que la tabla fue unificada entre las 2 páginas
+        # Both pages form one table.
         assert len(doc_data["unified_tables"]) == 1
         assert len(doc_data["unified_tables"][0]["rows"]) == 2
 
 
 def test_process_empty_file_fails():
-    """Valida que un archivo sin contenido binario arroje HTTP 400."""
     response = client.post(
         "/api/v1/documents/process",
         files={"file": ("vacio.pdf", b"", "application/pdf")},
     )
     assert response.status_code == 400
-    assert "vacío" in response.json()["detail"].lower()
+    assert response.json() == {"code": "empty_file", "message": "The uploaded file is empty."}
 
 
 def test_process_payload_too_large_fails():
-    """Valida que un archivo que excede el límite de MB configurado retorne HTTP 413."""
     with patch("docustruct.core.config.settings.MAX_UPLOAD_SIZE_MB", 1):
-        huge_bytes = b"0" * (2 * 1024 * 1024)  # 2 MB cuando el límite simulado es 1 MB
+        huge_bytes = b"0" * (2 * 1024 * 1024)  # 2 MB with a 1 MB limit.
         response = client.post(
             "/api/v1/documents/process",
             files={"file": ("pesado.pdf", huge_bytes, "application/pdf")},
         )
         assert response.status_code == 413
-        assert "excede el tamaño máximo permitido" in response.json()["detail"]
+        assert response.json() == {"code": "file_too_large", "message": "The file exceeds the size limit of 1 MB."}
 
 
 def test_process_missing_credentials_returns_503():
-    """Valida que la falta de API Key durante la inferencia retorne HTTP 503 Service Unavailable."""
     pdf_bytes = create_synthetic_pdf(num_pages=1)
     with (
         patch("docustruct.core.config.settings.OPENAI_API_KEY", SecretStr("")),
@@ -201,4 +195,110 @@ def test_process_missing_credentials_returns_503():
             files={"file": ("test.pdf", pdf_bytes, "application/pdf")},
         )
         assert response.status_code == 503
-        assert "no está configurada" in response.json()["detail"]
+        assert response.json() == {"code": "model_not_configured", "message": "The model is not configured."}
+
+
+def test_framework_errors():
+    missing = client.get("/api/v1/missing")
+    assert missing.status_code == 404
+    assert missing.json() == {"code": "not_found", "message": "Resource not found."}
+    method = client.get("/api/v1/documents/process")
+    assert method.status_code == 405
+    assert method.headers["allow"] == "POST"
+    assert method.json() == {"code": "method_not_allowed", "message": "Method not allowed."}
+    invalid = client.post("/api/v1/documents/process", data={"file": "private text"})
+    assert invalid.status_code == 422
+    assert invalid.json() == {"code": "validation_error", "message": "The request is invalid."}
+
+
+def test_cors_error_preserves_preflight_headers():
+    response = client.options(
+        "/api/v1/health", headers={"Origin": "https://example.com", "Access-Control-Request-Method": "UNKNOWN"}
+    )
+    assert response.status_code == 400
+    assert "POST" in response.headers["access-control-allow-methods"]
+    assert response.json() == {"code": "cors_denied", "message": "The CORS request was denied."}
+
+
+def test_preflight_failure_is_private(caplog):
+    with patch("docustruct.main.CORSMiddleware.preflight_response", side_effect=RuntimeError("private text")):
+        response = TestClient(app, raise_server_exceptions=False).options(
+            "/api/v1/health",
+            headers={"Origin": "https://example.com", "Access-Control-Request-Method": "GET", "X-Request-ID": "test"},
+        )
+    assert response.status_code == 500
+    assert response.headers["X-Request-ID"] == "test"
+    assert response.headers["X-Frame-Options"] == "DENY"
+    assert response.json() == {"code": "internal_error", "message": "An internal server error occurred."}
+    assert "private text" not in caplog.text
+
+
+def test_disabled_metrics():
+    with patch("docustruct.core.config.settings.METRICS_ENABLED", False):
+        response = client.get("/metrics")
+    assert response.status_code == 404
+    assert response.json() == {"code": "metrics_disabled", "message": "Metrics are disabled."}
+
+
+def test_unexpected_error_is_private(caplog):
+    with patch(
+        "docustruct.services.pdf_converter.PDFConverterService.convert", side_effect=RuntimeError("private text")
+    ):
+        response = client.post("/api/v1/documents/process", files={"file": ("private.pdf", b"%PDF-1.4 dummy")})
+    assert response.status_code == 500
+    assert response.json() == {"code": "internal_error", "message": "An internal server error occurred."}
+    assert response.headers["X-Request-ID"]
+    assert response.headers["X-Frame-Options"] == "DENY"
+    assert "private text" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("exception", "code", "message"),
+    [
+        (CorruptPDFError, "corrupt_pdf", "The PDF is invalid or damaged."),
+        (EmptyPDFError, "empty_pdf", "The PDF has no pages."),
+        (PageDimensionExceededError, "page_too_large", "A page exceeds the maximum dimensions."),
+    ],
+)
+def test_pdf_errors_are_private(exception, code, message, caplog):
+    with patch("docustruct.services.pdf_converter.PDFConverterService.convert", side_effect=exception("private text")):
+        response = client.post("/api/v1/documents/process", files={"file": ("private.pdf", b"%PDF-1.4 dummy")})
+    assert response.status_code == 400
+    assert response.json() == {"code": code, "message": message}
+    assert "private text" not in caplog.text
+
+
+def test_busy_server_returns_retry_after():
+    with patch("docustruct.core.security.concurrency_guard.acquire_slot", side_effect=ServerCapacityExceededError):
+        response = client.post("/api/v1/documents/process", files={"file": ("private.pdf", b"%PDF-1.4 dummy")})
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "5"
+    assert response.json() == {"code": "server_busy", "message": "All processing slots are in use. Try again later."}
+
+
+def test_upload_read_error_is_private(caplog):
+    with patch("starlette.datastructures.UploadFile.read", side_effect=OSError("private text")):
+        response = client.post("/api/v1/documents/process", files={"file": ("private.pdf", b"%PDF-1.4 dummy")})
+    assert response.status_code == 400
+    assert response.json() == {"code": "upload_read_failed", "message": "Could not read the uploaded file."}
+    assert "private text" not in caplog.text
+
+
+def test_multipart_without_boundary():
+    response = client.post(
+        "/api/v1/documents/process", headers={"Content-Type": "multipart/form-data"}, content=b"text"
+    )
+    assert response.status_code == 400
+    assert response.json() == {"code": "http_error", "message": "The request could not be processed."}
+
+
+def test_middleware_error_is_private(caplog):
+    with patch("docustruct.main.telemetry_registry.record_request", side_effect=RuntimeError("private text")):
+        response = TestClient(app, raise_server_exceptions=False).get(
+            "/api/v1/health", headers={"X-Request-ID": "test"}
+        )
+    assert response.status_code == 500
+    assert response.json() == {"code": "internal_error", "message": "An internal server error occurred."}
+    assert response.headers["X-Request-ID"] == "test"
+    assert response.headers["X-Frame-Options"] == "DENY"
+    assert "private text" not in caplog.text

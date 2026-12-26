@@ -81,10 +81,21 @@ def test_convert_synthetic_pdf_success():
 
 def test_convert_corrupt_pdf_fails_fast():
     service = PDFConverterService()
-    corrupt_bytes = b"Este no es un archivo PDF valido"
+    corrupt_bytes = b"This is not a valid PDF"
 
     with pytest.raises(CorruptPDFError):
         service.convert(corrupt_bytes)
+
+
+def test_pdfium_error_is_private(monkeypatch, caplog):
+    open_pdf = MagicMock(side_effect=RuntimeError("private PDF content"))
+    monkeypatch.setattr(pdfium, "PdfDocument", open_pdf)
+    with pytest.raises(CorruptPDFError) as exc_info:
+        PDFConverterService().convert(b"%PDF-1.4 dummy")
+
+    open_pdf.assert_called_once()
+    assert str(exc_info.value) == "The PDF is invalid or damaged."
+    assert "private PDF content" not in caplog.text
 
 
 def test_convert_exceeds_max_pages_fails_fast():
@@ -94,7 +105,7 @@ def test_convert_exceeds_max_pages_fails_fast():
     with pytest.raises(ExceededPageLimitError) as exc_info:
         service.convert(pdf_bytes)
 
-    assert "superando el límite máximo permitido de 5" in str(exc_info.value)
+    assert "exceeds the limit of 5 pages" in str(exc_info.value)
 
 
 def test_shutdown_sees_worker_waiting_for_pdfium(monkeypatch):

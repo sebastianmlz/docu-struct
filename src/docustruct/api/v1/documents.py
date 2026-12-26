@@ -20,6 +20,7 @@ from docustruct.core.security import (
 )
 from docustruct.core.telemetry import telemetry_registry
 from docustruct.schemas.api_response import (
+    ApiError,
     DocumentProcessResponse,
     ProcessingMetrics,
     ProcessingStatus,
@@ -46,17 +47,14 @@ router = APIRouter()
     "/process",
     response_model=DocumentProcessResponse,
     status_code=status.HTTP_200_OK,
-    summary="Procesar un PDF",
-    description=(
-        "Recibe un PDF de hasta 10 páginas, convierte cada página en imagen y la manda al modelo "
-        "multimodal. Devuelve las tablas (unidas si estaban cortadas entre páginas), los documentos "
-        "de identidad, las firmas y el texto de cada página."
-    ),
+    summary="Process a PDF",
+    description="Extract tables, identity documents, signatures and text from a PDF.",
+    responses={code: {"model": ApiError} for code in (400, 413, 422, 429, 500, 502, 503, 504)},
 )
 async def process_document(
     request: Request,
     response: Response,
-    file: UploadFile = File(..., description="Archivo PDF a procesar (máximo 10 páginas)"),
+    file: UploadFile = File(..., description="PDF to process"),
 ) -> DocumentProcessResponse:
     start_time = time.perf_counter()
     document_id = str(uuid.uuid4())
@@ -71,10 +69,7 @@ async def process_document(
         logger.warning("Rate limit exceeded by IP '%s' on /process", client_ip)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=(
-                f"Límite de procesamiento excedido ({settings.RATE_LIMIT_PROCESS_PER_MINUTE} peticiones/minuto). "
-                f"Por favor reintenta en {retry_after} segundos."
-            ),
+            detail=ApiError(code="rate_limit_exceeded", message="The processing rate limit was exceeded."),
             headers={"Retry-After": str(retry_after)},
         )
 
@@ -85,40 +80,39 @@ async def process_document(
     if not filename.lower().endswith(".pdf"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Tipo de archivo inválido. Se requiere un archivo PDF (.pdf), pero se recibió '{filename}'.",
+            detail=ApiError(code="invalid_file_type", message="A PDF file (.pdf) is required."),
         )
 
     try:
         pdf_bytes = await file.read()
     except Exception as exc:
-        logger.exception("Could not read the uploaded file: %s", exc)
+        logger.error("Could not read the uploaded file (ID: %s)", document_id)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Error de lectura de archivo al procesar la carga HTTP.",
+            detail=ApiError(code="upload_read_failed", message="Could not read the uploaded file."),
         ) from exc
 
     if not pdf_bytes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="El archivo PDF está vacío o no contiene datos.",
+            detail=ApiError(code="empty_file", message="The uploaded file is empty."),
         )
 
     if len(pdf_bytes) > settings.max_upload_size_bytes:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail=(
-                f"El archivo excede el tamaño máximo permitido de {settings.MAX_UPLOAD_SIZE_MB} MB "
-                f"(tamaño recibido: {len(pdf_bytes) / (1024 * 1024):.2f} MB)."
+            detail=ApiError(
+                code="file_too_large", message=f"The file exceeds the size limit of {settings.MAX_UPLOAD_SIZE_MB} MB."
             ),
         )
 
     try:
         validate_pdf_magic_bytes(pdf_bytes)
     except InvalidPDFMagicBytesError as exc:
-        logger.warning("Invalid PDF signature (ID: %s, IP: %s): %s", document_id, client_ip, exc)
+        logger.warning("Invalid PDF signature (ID: %s, IP: %s)", document_id, client_ip)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
+            detail=ApiError(code="invalid_pdf_signature", message="The file lacks the required PDF signature (%PDF-)."),
         ) from exc
 
     cache_key = document_cache.compute_cache_key(
@@ -134,9 +128,7 @@ async def process_document(
         elapsed_time = time.perf_counter() - start_time
         result_copy = cached_response.model_copy(deep=True)
         result_copy.metrics.duration_seconds = round(elapsed_time, 4)
-        result_copy.message = (
-            f"Documento '{filename}' recuperado desde la caché idempotente (sin consumo de cuota LLM)."
-        )
+        result_copy.message = "Document served from the cache."
         telemetry_registry.record_document_processed()
         logger.info("Served from the cache (ID: %s) in %.4fs", document_id, elapsed_time)
         return result_copy
@@ -173,7 +165,7 @@ async def process_document(
         raw_extractions = await asyncio.gather(*[_extract_single_page(p) for p in rendered_doc.pages])
         page_extractions = [result for result in raw_extractions if result is not None]
         if not page_extractions:
-            raise ExtractionModelError("No se pudo extraer ninguna página con el modelo multimodal.")
+            raise ExtractionModelError("No pages could be extracted.")
 
         postprocessor = DocumentPostprocessor()
         unified_result = postprocessor.process(
@@ -197,32 +189,45 @@ async def process_document(
     except ServerCapacityExceededError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
+            detail=ApiError(code="server_busy", message="All processing slots are in use. Try again later."),
             headers={"Retry-After": "5"},
         ) from exc
     except TimeoutError as exc:
         logger.error("Time limit exceeded (ID: %s, %ds)", document_id, settings.DOCUMENT_TIMEOUT_SECONDS)
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail=f"El procesamiento del documento superó el límite de seguridad de {settings.DOCUMENT_TIMEOUT_SECONDS}s.",
+            detail=ApiError(
+                code="processing_timeout",
+                message=f"Processing exceeded the time limit of {settings.DOCUMENT_TIMEOUT_SECONDS} seconds.",
+            ),
         ) from exc
-    except (CorruptPDFError, EmptyPDFError, ExceededPageLimitError, PageDimensionExceededError) as exc:
-        logger.warning("PDF validation failed (ID: %s): %s", document_id, exc)
+    except CorruptPDFError as exc:
+        raise HTTPException(400, ApiError(code="corrupt_pdf", message="The PDF is invalid or damaged.")) from exc
+    except EmptyPDFError as exc:
+        raise HTTPException(400, ApiError(code="empty_pdf", message="The PDF has no pages.")) from exc
+    except ExceededPageLimitError as exc:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
+            400,
+            ApiError(
+                code="page_limit_exceeded",
+                message=f"The PDF exceeds the limit of {settings.MAX_PAGES_PER_DOCUMENT} pages.",
+            ),
+        ) from exc
+    except PageDimensionExceededError as exc:
+        raise HTTPException(
+            400, ApiError(code="page_too_large", message="A page exceeds the maximum dimensions.")
         ) from exc
     except OpenAIConfigurationError as exc:
-        logger.error("Model credentials are not configured: %s", exc)
+        logger.error("Model credentials are not configured")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
+            detail=ApiError(code="model_not_configured", message="The model is not configured."),
         ) from exc
     except ExtractionModelError as exc:
         logger.error("Model extraction failed (ID: %s)", document_id)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=str(exc),
+            detail=ApiError(code="extraction_failed", message="Could not extract any pages."),
         ) from exc
 
     elapsed_time = time.perf_counter() - start_time
@@ -238,11 +243,11 @@ async def process_document(
     partial = bool(unified_result.failed_pages)
     final_response = DocumentProcessResponse(
         status=ProcessingStatus.PARTIAL_SUCCESS if partial else ProcessingStatus.SUCCESS,
-        message=(
-            f"Documento '{filename}' procesado parcialmente."
-            if partial
-            else f"Documento '{filename}' analizado y estructurado con éxito."
-        ),
+        message="Document partially processed." if partial else "Document processed successfully.",
+        errors=[
+            ApiError(code="page_extraction_failed", message=f"Could not extract page {number}.")
+            for number in unified_result.failed_pages
+        ],
         data=unified_result,
         metrics=metrics,
     )

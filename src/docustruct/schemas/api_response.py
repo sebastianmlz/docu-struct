@@ -9,7 +9,7 @@ from docustruct.schemas.document import DocumentExtractionResult
 
 
 class ProcessingStatus(StrEnum):
-    """Estado de finalización del procesamiento."""
+    """Document processing outcome."""
 
     SUCCESS = "success"
     PARTIAL_SUCCESS = "partial_success"
@@ -17,7 +17,7 @@ class ProcessingStatus(StrEnum):
 
 
 class ProcessingMetrics(BaseModel):
-    """Métricas de rendimiento y observabilidad del pipeline de extracción."""
+    """Processing metrics."""
 
     total_pages_processed: int = Field(ge=0, description="Número de páginas rasterizadas e inferidas.")
     duration_seconds: float = Field(ge=0.0, description="Tiempo total de procesamiento en segundos.")
@@ -28,16 +28,21 @@ class ProcessingMetrics(BaseModel):
     )
 
 
+class ApiError(BaseModel):
+    code: str
+    message: str
+
+
 class ApiResponse[T](BaseModel):
-    """Envelope genérico para respuestas estándar de la API."""
+    """Standard API response."""
 
     status: ProcessingStatus
     message: str
     data: T | None = None
-    errors: list[str] = Field(default_factory=list)
+    errors: list[ApiError] = Field(default_factory=list)
 
 
 class DocumentProcessResponse(ApiResponse[DocumentExtractionResult]):
-    """Respuesta específica para el endpoint de análisis de documentos."""
+    """Document processing result."""
 
     metrics: ProcessingMetrics | None = None
