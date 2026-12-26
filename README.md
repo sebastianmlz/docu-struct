@@ -6,6 +6,17 @@ I built it for scanned documents that mix several things: for example, an offici
 
 ## How it works
 
+```mermaid
+flowchart TD
+    api[FastAPI receives a PDF] --> cache{Result in memory cache?}
+    cache -->|Yes| response[JSON response]
+    cache -->|No| render[Render each page with pypdfium2]
+    render --> extract[Extract blocks with Gemini or OpenAI]
+    extract --> validate[Validate blocks with Pydantic]
+    validate --> join[Join split tables in Python]
+    join --> response
+```
+
 1. **PDF to images.** Each page is converted to an image at 150 DPI with `pypdfium2`, in memory, without writing files to disk.
 2. **Extraction.** Each page is sent to a multimodal model (Gemini or OpenAI) through LangChain. The model returns the blocks on the page, and the response is validated with Pydantic models. Each page gets up to 4 attempts. Only rate limits, timeouts, network errors and server errors are retried. An answer that the model did not finish is an error and is never returned as a page.
 3. **Joining tables.** A Python step, without the LLM, joins the tables that were split across pages or blocks:
@@ -20,7 +31,8 @@ I built it for scanned documents that mix several things: for example, an offici
 
 Text that is crossed out or covered is marked as `[DATO_CENSURADO]` ("redacted data"), without shifting the other cells in the row.
 
-If you upload the same PDF twice, the second response comes from an in-memory cache and the model is not called again.
+The service caches only complete results. While a result is in memory, uploading the same PDF with the same
+settings skips rendering, extraction and table joining.
 
 ## Stack
 
