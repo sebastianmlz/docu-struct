@@ -342,7 +342,7 @@ def test_control_rejects_live_checkpoint_without_report() -> None:
 @pytest.mark.parametrize(
     ("model", "provider", "effort", "temperature", "timeout"),
     [
-        ("gemini-test", "google", None, 0.0, None),
+        ("gemini-test", "google", None, 0.0, 75),
         ("gpt-5-test", "openai", "medium", None, 75),
         ("gpt-4o", "openai", None, 0.0, 75),
     ],
@@ -351,7 +351,7 @@ def test_configured_and_requested_settings(model, provider, effort, temperature,
     monkeypatch.setattr(evaluate.settings, "OPENAI_MODEL", model)
     monkeypatch.setattr(evaluate.settings, "GEMINI_API_KEY", SecretStr("dummy"))
     monkeypatch.setattr(evaluate.settings, "OPENAI_REASONING_EFFORT", "medium")
-    monkeypatch.setattr(evaluate.settings, "DOCUMENT_TIMEOUT_SECONDS", 75)
+    monkeypatch.setattr(evaluate.settings, "MODEL_ATTEMPT_TIMEOUT_SECONDS", 75)
     result = run("--max-calls", "1")
     assert result["provider"] == provider
     assert result["configured"] == {"reasoning_effort": "medium", "temperature": 0.0, "timeout_seconds": 75}

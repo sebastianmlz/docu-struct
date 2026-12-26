@@ -50,6 +50,13 @@ class Settings(BaseSettings):
         ),
     )
 
+    MODEL_ATTEMPT_TIMEOUT_SECONDS: float = Field(
+        default=60.0,
+        ge=0.1,
+        le=1800,
+        description="Seconds allowed for one extraction attempt with Gemini or OpenAI.",
+    )
+
     GEMINI_API_KEY: SecretStr = Field(
         default=SecretStr(""),
         description="API key of Google Gemini, from AI Studio.",
@@ -132,10 +139,7 @@ class Settings(BaseSettings):
         default=600,
         ge=10,
         le=1800,
-        description=(
-            "Seconds to render and extract a document before a 504. It is also the timeout of the OpenAI client, "
-            "which applies it to each network operation, such as one read, not to the whole request."
-        ),
+        description="Seconds to render and extract a document before a 504.",
     )
     STRICT_CSP_ENABLED: bool = Field(
         default=True,

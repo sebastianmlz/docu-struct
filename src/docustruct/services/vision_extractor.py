@@ -9,7 +9,8 @@ import json
 import logging
 import random
 import re
-from functools import partial
+from asyncio import timeout
+from functools import cached_property, partial
 from typing import Any
 
 import httpx2
@@ -37,7 +38,7 @@ def _is_retryable(exc: Exception) -> bool:
     """Whether the same request may succeed later: rate limits, timeouts, network and server errors."""
     if isinstance(exc, ModelError):
         return exc.is_retryable
-    return isinstance(exc, _TRANSPORT_ERRORS)
+    return isinstance(exc, (TimeoutError, *_TRANSPORT_ERRORS))
 
 
 def _requested_wait(exc: Exception) -> float | None:
@@ -163,6 +164,7 @@ class VisionExtractorService:
                 temperature=self.temperature,
                 # Only `aextract_page` retries. For this client, 1 means a single attempt.
                 max_retries=1,
+                timeout=settings.MODEL_ATTEMPT_TIMEOUT_SECONDS,
             )
 
         # OpenAI, or a server compatible with its API.
@@ -177,7 +179,7 @@ class VisionExtractorService:
             "api_key": settings.effective_openai_key,
             # Only `aextract_page` retries.
             "max_retries": 0,
-            "timeout": settings.DOCUMENT_TIMEOUT_SECONDS,
+            "timeout": settings.MODEL_ATTEMPT_TIMEOUT_SECONDS,
         }
 
         if settings.OPENAI_BASE_URL:
@@ -238,6 +240,10 @@ class VisionExtractorService:
         )
         return chain
 
+    @cached_property
+    def _chain(self):
+        return self.build_lcel_chain()
+
     async def aextract_page(
         self,
         image_base64_uri: str,
@@ -255,15 +261,15 @@ class VisionExtractorService:
                     attempt,
                     max_attempts,
                 )
-                chain = self.build_lcel_chain()
-
-                result: PageExtraction = await chain.ainvoke(
-                    {
-                        "image_base64_uri": image_base64_uri,
-                        "page_number": page_number,
-                        "total_pages": total_pages,
-                    }
-                )
+                chain = self._chain
+                async with timeout(settings.MODEL_ATTEMPT_TIMEOUT_SECONDS):
+                    result: PageExtraction = await chain.ainvoke(
+                        {
+                            "image_base64_uri": image_base64_uri,
+                            "page_number": page_number,
+                            "total_pages": total_pages,
+                        }
+                    )
 
                 if result.page_number != page_number:
                     logger.warning(
