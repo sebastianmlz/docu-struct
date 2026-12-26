@@ -53,7 +53,7 @@ def test_openapi_describes_every_endpoint_and_response():
 
     expected_statuses = {
         ("/api/v1/documents/process", "post"): {"200", "400", "413", "422", "429", "500", "502", "503", "504"},
-        ("/api/v1/documents/process/stream", "post"): {"200", "400", "413", "422", "429", "500", "503"},
+        ("/api/v1/documents/process/stream", "post"): {"200", "400", "413", "422", "429", "500", "503", "504"},
         ("/api/v1/health", "get"): {"200", "500"},
         ("/api/v1/tables/export/{format}", "post"): {"200", "413", "422", "500"},
         ("/metrics", "get"): {"200", "404", "500"},

@@ -158,8 +158,9 @@ Use the same multipart `file` field. The `-N` option makes curl print each event
 curl -N -F "file=@document.pdf" http://localhost:8000/api/v1/documents/process/stream
 ```
 
-Upload, rate limit and capacity errors use the HTTP errors below. Once the stream starts, HTTP 200
-returns one JSON object per line (`application/x-ndjson`). Read through the final event.
+Upload, rate limit, capacity and missing model configuration errors use the HTTP errors below. With a
+daily limit configured, PDF validation errors also return before the stream starts. Once the stream starts,
+HTTP 200 returns one JSON object per line (`application/x-ndjson`). Read through the final event.
 
 - After rendering, `{"type":"progress","completed_pages":0,"total_pages":2}` gives the page count.
   Each page that finishes adds one to `completed_pages`, including failed pages. Pages can finish in any order.
@@ -209,8 +210,9 @@ The limit per IP uses the address of the connection and ignores headers such as 
 ### Daily document limit
 
 Set `DAILY_DOCUMENT_LIMIT` to a positive number of processing attempts per IP across both upload endpoints.
-The default is 0 (disabled). Cache hits are free. Once a processing slot is reserved and the quota check
-succeeds, the attempt counts even if extraction fails. The limit resets at midnight UTC.
+The default is 0 (disabled). Cache hits are free. On a cache miss, an attempt counts after the model is
+configured and the PDF passes the structure, page count and page dimension checks. The service reserves
+the attempt before calling the model, and it still counts if extraction fails. The limit resets at midnight UTC.
 
 Set `DAILY_QUOTA_DB` (default `var/quota.sqlite3`) to a file in a writable, persistent directory
 shared by all workers on one host. Separate databases enforce separate limits. Behind a proxy, configure

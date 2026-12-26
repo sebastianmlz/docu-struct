@@ -84,6 +84,8 @@ async def test_shutdown_with_active_document(scenario: str, tmp_path: Path, monk
     from tests.test_api import create_synthetic_pdf
 
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
+    monkeypatch.setenv("OPENAI_API_KEY", "mock-openai-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "mock-gemini-key")
     monkeypatch.setenv("MAX_PAGE_DIMENSION_POINTS", "1000")
     monkeypatch.setenv("GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS", "6" if scenario == "finish" else "1")
     process = await asyncio.create_subprocess_exec(

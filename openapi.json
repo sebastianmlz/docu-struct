@@ -123,8 +123,8 @@
               }
             }
           },
-          "502": {
-            "description": "Model extraction failed.",
+          "504": {
+            "description": "Document processing timed out.",
             "content": {
               "application/json": {
                 "schema": {
@@ -133,8 +133,8 @@
               }
             }
           },
-          "504": {
-            "description": "Document processing timed out.",
+          "502": {
+            "description": "Model extraction failed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -255,7 +255,7 @@
             }
           },
           "503": {
-            "description": "Server busy or daily quota storage unavailable.",
+            "description": "Server busy, daily quota storage unavailable, or model not configured.",
             "headers": {
               "Retry-After": {
                 "description": "Suggested wait time in seconds before retrying.",
@@ -264,6 +264,16 @@
                 }
               }
             },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Document processing timed out.",
             "content": {
               "application/json": {
                 "schema": {

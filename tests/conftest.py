@@ -29,6 +29,8 @@ def reset_in_memory_state(monkeypatch):
     from docustruct.core.security import rate_limiter
 
     monkeypatch.setattr(settings, "DAILY_DOCUMENT_LIMIT", 0)
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", SecretStr("mock-openai-key"))
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", SecretStr("mock-gemini-key"))
     with rate_limiter._lock:
         rate_limiter._requests.clear()
     document_cache.clear()
