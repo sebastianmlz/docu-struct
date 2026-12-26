@@ -22,11 +22,13 @@ def test_settings() -> Settings:
 
 
 @pytest.fixture(autouse=True)
-def reset_in_memory_state():
+def reset_in_memory_state(monkeypatch):
     """Clears the rate limiter and the cache, so that tests do not affect each other."""
     from docustruct.core.cache import document_cache
+    from docustruct.core.config import settings
     from docustruct.core.security import rate_limiter
 
+    monkeypatch.setattr(settings, "DAILY_DOCUMENT_LIMIT", 0)
     with rate_limiter._lock:
         rate_limiter._requests.clear()
     document_cache.clear()

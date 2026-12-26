@@ -9,6 +9,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from docustruct.core.cache import document_cache
 from docustruct.core.config import settings
 from docustruct.core.security import concurrency_guard
 from docustruct.main import app
@@ -137,8 +138,43 @@ def test_partial_stream_and_shared_cache(monkeypatch):
     assert complete.headers["X-Cache-Status"] == "MISS"
     cached = client.post(STREAM, files=files)
     assert cached.headers["X-Cache-Status"] == "HIT"
-    assert cached.json()["result"]["data"] == complete.json()["data"]
+    cached_data = cached.json()["result"]["data"]
+    fresh_data = complete.json()["data"]
+    assert cached_data.pop("document_id") != fresh_data.pop("document_id")
+    assert cached_data == fresh_data
     assert extract.await_count == 4
+
+
+@pytest.mark.parametrize("path", [PROCESS, STREAM])
+def test_cache_hit_uses_current_upload_metadata(monkeypatch, path):
+    pdf = create_synthetic_pdf(1)
+    extract = AsyncMock(return_value=table_page(1))
+    monkeypatch.setattr(VisionExtractorService, "aextract_page", extract)
+    first = client.post(PROCESS, files={"file": ("private.pdf", pdf)})
+    assert first.headers["X-Cache-Status"] == "MISS"
+    first_data = first.json()["data"]
+    assert first_data["filename"] == "private.pdf"
+    assert first_data["document_id"].strip()
+    key = document_cache.compute_cache_key(pdf, settings.OPENAI_MODEL, settings.PDF_RENDER_DPI)
+
+    def assert_metadata_cleared():
+        entry = document_cache.get(key)
+        assert entry is not None
+        assert entry.data.filename == ""
+        assert entry.data.document_id == ""
+
+    assert_metadata_cleared()
+    visitor = TestClient(app, client=("192.0.2.2", 5000))
+    cached = visitor.post(path, files={"file": ("new upload.pdf", pdf)})
+    assert cached.headers["X-Cache-Status"] == "HIT"
+    result = cached.json()["result"] if path == STREAM else cached.json()
+    data = result["data"]
+    assert data["filename"] == "new_upload.pdf"
+    assert "private.pdf" not in cached.text
+    assert data["document_id"].strip() and data["document_id"] != first_data["document_id"]
+    assert data["pages"] == first_data["pages"]
+    assert_metadata_cleared()
+    extract.assert_awaited_once()
 
 
 @pytest.mark.parametrize(

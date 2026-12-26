@@ -6,10 +6,12 @@ from docustruct.core.config import Settings
 def test_default_settings_loaded(monkeypatch):
     monkeypatch.delenv("OPENAI_MODEL", raising=False)
     monkeypatch.delenv("PDF_RENDER_DPI", raising=False)
+    monkeypatch.delenv("DAILY_DOCUMENT_LIMIT", raising=False)
     settings = Settings(_env_file=None)
     assert settings.PROJECT_NAME == "DocuStruct - Heterogeneous Document Analyzer"
     assert settings.OPENAI_MODEL == "gemini-3.5-flash-lite"
     assert settings.PDF_RENDER_DPI == 150
+    assert settings.DAILY_DOCUMENT_LIMIT == 0
     assert settings.MAX_UPLOAD_SIZE_MB == 25
     assert settings.max_upload_size_bytes == 25 * 1024 * 1024
 

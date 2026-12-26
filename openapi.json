@@ -78,7 +78,7 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded.",
+            "description": "Per-minute request limit or daily document limit exceeded.",
             "headers": {
               "Retry-After": {
                 "description": "Suggested wait time in seconds before retrying.",
@@ -106,7 +106,7 @@
             }
           },
           "503": {
-            "description": "Server busy or model not configured.",
+            "description": "Server busy, daily quota storage unavailable, or model not configured.",
             "headers": {
               "Retry-After": {
                 "description": "Suggested wait time in seconds before retrying.",
@@ -227,7 +227,7 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded.",
+            "description": "Per-minute request limit or daily document limit exceeded.",
             "headers": {
               "Retry-After": {
                 "description": "Suggested wait time in seconds before retrying.",
@@ -255,7 +255,7 @@
             }
           },
           "503": {
-            "description": "Server busy.",
+            "description": "Server busy or daily quota storage unavailable.",
             "headers": {
               "Retry-After": {
                 "description": "Suggested wait time in seconds before retrying.",
