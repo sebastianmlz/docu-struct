@@ -19,6 +19,7 @@ from starlette.types import Receive, Scope, Send
 
 from docustruct.core.cache import document_cache
 from docustruct.core.config import settings
+from docustruct.core.quota import QuotaUnavailableError, reserve_document
 from docustruct.core.security import (
     InvalidPDFMagicBytesError,
     ServerCapacityExceededError,
@@ -131,7 +132,7 @@ async def prepare_document(
         window_seconds=60,
     )
     if not allowed:
-        logger.warning("Rate limit exceeded by IP '%s' on /process", client_ip)
+        logger.warning("Rate limit exceeded on /process")
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=ApiError(code="rate_limit_exceeded", message="The processing rate limit was exceeded."),
@@ -140,7 +141,7 @@ async def prepare_document(
 
     filename = sanitize_filename(file.filename)
     # Logs name the document by its ID: a file name can hold personal data.
-    logger.info("Processing request from IP '%s' (ID: %s)", client_ip, document_id)
+    logger.info("Processing request (ID: %s)", document_id)
 
     if not filename.lower().endswith(".pdf"):
         raise HTTPException(
@@ -166,7 +167,7 @@ async def prepare_document(
     try:
         validate_pdf_magic_bytes(pdf_bytes)
     except InvalidPDFMagicBytesError as exc:
-        logger.warning("Invalid PDF signature (ID: %s, IP: %s)", document_id, client_ip)
+        logger.warning("Invalid PDF signature (ID: %s)", document_id)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=ApiError(code="invalid_pdf_signature", message="The file lacks the required PDF signature (%PDF-)."),
@@ -197,7 +198,24 @@ async def prepare_document(
     try:
         async with AsyncExitStack() as slot:
             await slot.enter_async_context(concurrency_guard.acquire_slot())
+            if settings.DAILY_DOCUMENT_LIMIT:
+                retry_after = await asyncio.to_thread(reserve_document, client_ip)
+                if retry_after:
+                    telemetry_registry.record_ratelimit_rejection()
+                    raise HTTPException(
+                        429,
+                        ApiError(
+                            code="daily_limit_exceeded", message="Daily document limit reached. Try again at 00:00 UTC."
+                        ),
+                        headers={"Retry-After": str(retry_after)},
+                    )
             yield ProcessingJob(document_id, filename, pdf_bytes, cache_key, start_time, slot)
+    except QuotaUnavailableError as exc:
+        raise HTTPException(
+            503,
+            ApiError(code="quota_unavailable", message="Could not check the daily document limit."),
+            headers={"Retry-After": "60"},
+        ) from exc
     except ServerCapacityExceededError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -382,13 +400,13 @@ _PRE_STREAM_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
     422: {"model": ApiError, "description": "Request validation failed."},
     429: {
         "model": ApiError,
-        "description": "Rate limit exceeded.",
+        "description": "Per-minute request limit or daily document limit exceeded.",
         "headers": _RETRY_AFTER_HEADER,
     },
     500: {"model": ApiError, "description": "Internal server error."},
     503: {
         "model": ApiError,
-        "description": "Server busy.",
+        "description": "Server busy or daily quota storage unavailable.",
         "headers": _RETRY_AFTER_HEADER,
     },
 }
@@ -410,7 +428,7 @@ _PRE_STREAM_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
         502: {"model": ApiError, "description": "Model extraction failed."},
         503: {
             "model": ApiError,
-            "description": "Server busy or model not configured.",
+            "description": "Server busy, daily quota storage unavailable, or model not configured.",
             "headers": _RETRY_AFTER_HEADER,
         },
         504: {"model": ApiError, "description": "Document processing timed out."},

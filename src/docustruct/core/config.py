@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from importlib.metadata import version
+from pathlib import Path
 
 from dotenv import load_dotenv
 from pydantic import Field, SecretStr
@@ -103,6 +104,8 @@ class Settings(BaseSettings):
     )
 
     # Security and resource limits
+    DAILY_DOCUMENT_LIMIT: int = Field(default=0, ge=0, le=2**63 - 1)
+    DAILY_QUOTA_DB: Path = Path("var/quota.sqlite3")
     MAX_CONCURRENT_JOBS: int = Field(
         default=3,
         ge=1,
