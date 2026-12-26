@@ -1,6 +1,7 @@
 """The FastAPI application: lifespan, middleware, static files and metrics endpoints."""
 
 import logging
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -19,7 +20,7 @@ from starlette.exceptions import HTTPException
 
 from docustruct.api.router import api_router
 from docustruct.core.config import settings
-from docustruct.core.logging import set_request_id, setup_logging
+from docustruct.core.logging import request_id_ctx, set_request_id, setup_logging
 from docustruct.core.telemetry import telemetry_registry
 from docustruct.schemas.api_response import ApiError, StreamEvent, TelemetryResponse
 from docustruct.web.router import web_router
@@ -143,8 +144,10 @@ app.add_middleware(
 @app.middleware("http")
 async def add_response_headers(request: Request, call_next):
     """Attach request IDs and security headers even when request processing or telemetry fails."""
-    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
-    set_request_id(request_id)
+    request_id = request.headers.get("X-Request-ID", "")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", request_id):
+        request_id = str(uuid.uuid4())
+    token = set_request_id(request_id)
 
     try:
         response: Response = await call_next(request)
@@ -152,6 +155,8 @@ async def add_response_headers(request: Request, call_next):
         logger.error("Unhandled request error: %s", type(exc).__name__)
         error = ApiError(code="internal_error", message="An internal server error occurred.")
         response = JSONResponse(error.model_dump(), status_code=500)
+    finally:
+        request_id_ctx.reset(token)
 
     response.headers["X-Request-ID"] = request_id
     response.headers["X-Content-Type-Options"] = "nosniff"

@@ -3,14 +3,17 @@
 import io
 import runpy
 from unittest.mock import patch
+from uuid import UUID
 
 import pypdfium2 as pdfium
 import pytest
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
 from docustruct import main
 from docustruct.core.config import settings
+from docustruct.core.logging import get_request_id, request_id_ctx
 from docustruct.core.security import ServerCapacityExceededError
 from docustruct.main import app
 from docustruct.schemas.document import (
@@ -44,6 +47,63 @@ def test_health_check_endpoint():
     assert data["status"] == "healthy"
     assert "version" in data
     assert "active_model" in data
+
+
+@pytest.fixture
+def observed_request_ids():
+    ids = []
+    with patch.object(
+        main.telemetry_registry, "record_request", side_effect=lambda **kwargs: ids.append(get_request_id())
+    ):
+        yield ids
+
+
+@pytest.mark.parametrize("request_id", ["a", "Az09._-" + "x" * 57])
+def test_valid_request_id(request_id, observed_request_ids):
+    with patch.object(main, "set_request_id", wraps=main.set_request_id) as store_id:
+        response = client.get("/api/v1/health", headers={"X-Request-ID": request_id})
+    store_id.assert_called_once_with(request_id)
+    assert observed_request_ids == [request_id]
+    assert response.headers["X-Request-ID"] == request_id
+
+
+@pytest.mark.parametrize("request_id", [None, "", "x" * 65, "two words", "a/b", "bad\r\nid", "id\n", b"caf\xe9"])
+@pytest.mark.asyncio
+async def test_missing_or_invalid_request_id(request_id, observed_request_ids):
+    headers = {} if request_id is None else {"X-Request-ID": request_id}
+    ids = set()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+        for _ in range(2):
+            with patch.object(main, "set_request_id", wraps=main.set_request_id) as store_id:
+                response = await http.get("/api/v1/health", headers=headers)
+            generated = response.headers["X-Request-ID"]
+            assert UUID(generated).version == 4
+            store_id.assert_called_once_with(generated)
+            assert observed_request_ids.pop() == generated
+            ids.add(generated)
+    assert len(ids) == 2
+
+
+@pytest.mark.parametrize("status", [200, 500])
+@pytest.mark.asyncio
+async def test_request_id_restores_previous_context(status):
+    observed = []
+
+    def record_request(**kwargs):
+        observed.append(get_request_id())
+        if status == 500:
+            raise RuntimeError
+
+    token = request_id_ctx.set("previous")
+    try:
+        with patch.object(main.telemetry_registry, "record_request", side_effect=record_request):
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+                response = await http.get("/api/v1/health", headers={"X-Request-ID": "current"})
+        assert response.status_code == status
+        assert observed == ["current"]
+        assert get_request_id() == "previous"
+    finally:
+        request_id_ctx.reset(token)
 
 
 def test_web_home_endpoint():
