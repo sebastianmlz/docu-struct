@@ -214,6 +214,30 @@ def test_framework_errors():
     assert invalid.json() == {"code": "validation_error", "message": "The request is invalid."}
 
 
+@pytest.mark.parametrize(
+    ("origins", "allowed_origin", "credentials"),
+    [
+        ("*", "*", None),
+        ("https://other.example, *", "*", None),
+        ("https://other.example, https://app.example", "https://app.example", "true"),
+        ("https://other.example", None, None),
+    ],
+)
+def test_cors_origin_headers(origins, allowed_origin, credentials):
+    with patch.object(settings, "CORS_ORIGINS", origins):
+        cors_client = TestClient(runpy.run_path(main.__file__)["app"])
+
+    headers = {"Origin": "https://app.example"}
+    response = cors_client.get("/api/v1/health", headers=headers)
+    preflight = cors_client.options("/api/v1/health", headers={**headers, "Access-Control-Request-Method": "GET"})
+    assert response.status_code == 200
+    assert preflight.status_code == (400 if allowed_origin is None else 200)
+    for result in (response, preflight):
+        assert result.headers.get("access-control-allow-origin") == allowed_origin
+        if allowed_origin is not None:
+            assert result.headers.get("access-control-allow-credentials") == credentials
+
+
 @pytest.mark.parametrize(("method", "status"), [("POST", 200), ("DELETE", 400)])
 def test_cors_preflight_methods(method, status):
     with patch.object(settings, "CORS_ORIGINS", "*"):
