@@ -34,6 +34,28 @@ Text that is crossed out or covered is marked as `[DATO_CENSURADO]` ("redacted d
 The service caches only complete results. While a result is in memory, uploading the same PDF with the same
 settings skips rendering, extraction and table joining.
 
+## Evaluation
+
+We ran `gemini-3.5-flash-lite` at 150 DPI with one page per call and temperature set to 0.
+All pages succeeded on the first attempt. The scan baseline used a rotated, noisy copy of the
+two-page split table from the clean set.
+
+| Synthetic sample | Documents | Pages | Raw cells | Cells after joining | Expected joins found | False joins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Clean PDFs](docs/results/gemini-clean.json) | 6 | 7 | 87/87 | 81/81 | 2/2 | 0 |
+| [Scan baseline](docs/results/issue15-split-baseline.json) | 1 | 2 | 42/42 | 39/39 | 1/1 | 0 |
+
+The scorer compares the model's page output and the final tables with known answers. Each cell,
+including each header, must match exactly by table, row and column. Joining removes repeated headers
+and, in one clean case, a duplicate column. A join counts when the expected pair of table fragments
+appears together. A separate offline check runs the joiner on the known page blocks.
+
+The clean run also matched all four ID card fields and the one redaction, with no extra redactions.
+The scan had neither cards nor redactions. These small samples cannot predict accuracy on real documents.
+Scores exclude signatures, captions and prose. Results can vary between runs.
+
+See the [scoring rules and instructions for repeating the runs](docs/evaluation.md).
+
 ## Stack
 
 Python, FastAPI, LangChain, Pydantic, pypdfium2, Docker and GitHub Actions.
