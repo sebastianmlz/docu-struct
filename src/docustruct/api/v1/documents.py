@@ -185,6 +185,8 @@ async def prepare_document(
         response.headers["X-Cache-Status"] = "HIT"
         elapsed_time = time.perf_counter() - start_time
         result_copy = cached_response.model_copy(deep=True)
+        result_copy.data.filename = filename
+        result_copy.data.document_id = document_id
         result_copy.metrics.duration_seconds = round(elapsed_time, 4)
         result_copy.message = "Document served from the cache."
         telemetry_registry.record_document_processed()
@@ -367,7 +369,8 @@ async def analyze(job: ProcessingJob, progress: Callable[[int, int], None] | Non
 
     telemetry_registry.record_document_processed()
     if not partial:
-        document_cache.set(job.cache_key, final_response)
+        cached_data = unified_result.model_copy(update={"filename": "", "document_id": ""})
+        document_cache.set(job.cache_key, final_response.model_copy(update={"data": cached_data}))
 
     return final_response
 

@@ -15,8 +15,10 @@ Leave tracing off for a public demo.
 By default, each process caches up to 50 complete results in memory (`CACHE_MAX_ENTRIES`).
 Results are valid for one hour (`CACHE_TTL_SECONDS=3600`). The cache checks expiry on lookup,
 so expired results can remain in memory until lookup, eviction, cache clearing or process exit.
-Visitors who upload identical PDF bytes with the same settings can receive the same cached result,
-including the first visitor's filename. Set `CACHE_ENABLED=false` for a public demo.
+Visitors who upload identical PDF bytes with the same settings share the extracted content.
+Each response uses the current upload's sanitized filename and a new document ID.
+The cache status can reveal that someone uploaded the same PDF recently.
+Set `CACHE_ENABLED=false` for a public demo.
 The optional [daily limit](#daily-document-limit)
 stores IP-derived counters in SQLite.
 
