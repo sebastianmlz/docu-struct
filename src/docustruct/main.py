@@ -130,11 +130,12 @@ async def record_request_metrics(request: Request, call_next):
         )
 
 
+cors_origins = settings.cors_origins_list
 app.add_middleware(
     ApiCORSMiddleware,
-    allow_origins=settings.cors_origins_list,
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=cors_origins,
+    allow_credentials="*" not in cors_origins,
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
 
