@@ -85,26 +85,24 @@ class PDFConverterService:
     def _convert(self, pdf_bytes: bytes) -> RenderedDocument:
         """Checks the integrity and length of the document first, then renders it. Needs _PDFIUM_LOCK."""
         if not pdf_bytes or len(pdf_bytes) < 10:
-            raise CorruptPDFError("El archivo recibido está vacío o contiene bytes insuficientes.")
+            raise CorruptPDFError("The file is empty or too short.")
 
         pdf_doc = None
         try:
             pdf_doc = pdfium.PdfDocument(pdf_bytes)
         except Exception as exc:
-            logger.error("Could not open the PDF: %s", exc)
-            raise CorruptPDFError(f"El archivo no es un PDF válido o está dañado: {exc}") from exc
+            logger.error("Could not open the PDF.")
+            raise CorruptPDFError("The PDF is invalid or damaged.") from exc
 
         try:
             total_pages = len(pdf_doc)
             logger.info("PDF opened. Pages: %d", total_pages)
 
             if total_pages == 0:
-                raise EmptyPDFError("El documento PDF no contiene ninguna página.")
+                raise EmptyPDFError("The PDF has no pages.")
 
             if total_pages > self.max_pages:
-                raise ExceededPageLimitError(
-                    f"El documento contiene {total_pages} páginas, superando el límite máximo permitido de {self.max_pages}."
-                )
+                raise ExceededPageLimitError(f"The PDF exceeds the limit of {self.max_pages} pages.")
 
             rendered_pages: list[RenderedPage] = []
 
@@ -115,8 +113,8 @@ class PDFConverterService:
                     w_pts, h_pts = page.get_size()
                     if w_pts > settings.MAX_PAGE_DIMENSION_POINTS or h_pts > settings.MAX_PAGE_DIMENSION_POINTS:
                         raise PageDimensionExceededError(
-                            f"La página {page_index + 1} excede las dimensiones máximas permitidas "
-                            f"({w_pts:.0f}x{h_pts:.0f} > {settings.MAX_PAGE_DIMENSION_POINTS} pts). Posible bomba de píxeles."
+                            f"Page {page_index + 1} exceeds the maximum dimensions "
+                            f"({w_pts:.0f}x{h_pts:.0f} > {settings.MAX_PAGE_DIMENSION_POINTS} pts)."
                         )
 
                     # Render at the scale of the DPI.

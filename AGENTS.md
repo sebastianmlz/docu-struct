@@ -55,3 +55,10 @@ docs/         Git workflow
 - Never commit `.env` or API keys. `.env.example` lists the common variables.
 
 Issues, branches, commits, pull requests and releases: [docs/git.md](docs/git.md).
+
+## Agent sessions
+
+- Start every implementer and evaluator in a fresh session without inherited conversation history.
+- Give each agent only the issue, its task, relevant files, decisions, acceptance criteria and technical context it needs.
+- For every retry after review, start another fresh implementer session and include only the specific review findings.
+- Do not use follow-up tasks to carry accumulated conversation history into an agent's next attempt.

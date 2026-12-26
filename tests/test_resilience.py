@@ -77,7 +77,7 @@ def test_idempotent_cache_hit_on_process_endpoint(caplog):
         assert resp2.status_code == 200
         assert resp2.headers.get("x-cache-status") == "HIT"
         assert mock_extract.call_count == 1
-        assert "recuperado desde la caché idempotente" in resp2.json()["message"]
+        assert "served from the cache" in resp2.json()["message"]
         # The file name can hold personal data.
         messages = api_log_messages(caplog)
         # The logs at the start and the end of the processing are among the messages checked below.
@@ -168,7 +168,10 @@ def test_document_over_the_time_limit_returns_504(caplog):
         response = client.post("/api/v1/documents/process", files=PDF_UPLOAD)
 
     assert response.status_code == 504
-    assert "límite de seguridad" in response.json()["detail"]
+    assert response.json() == {
+        "code": "processing_timeout",
+        "message": "Processing exceeded the time limit of 0.1 seconds.",
+    }
     messages = api_log_messages(caplog)
     assert any("Time limit exceeded" in message for message in messages)
     assert not [message for message in messages if "synthetic.pdf" in message]

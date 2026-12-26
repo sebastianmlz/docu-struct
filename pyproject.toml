@@ -85,6 +85,7 @@ type = "simple"
 
 [tool.poe.tasks]
 dev = { cmd = "python -m docustruct.server --reload", help = "Run the service at http://localhost:8000 with reload" }
+openapi = { cmd = "python scripts/export_openapi.py", help = "Export the OpenAPI specification to openapi.json" }
 lint = { cmd = "ruff check src tests", help = "Lint the code" }
 fmt = { sequence = [{ cmd = "ruff check --fix --exit-zero src tests" }, { cmd = "ruff format src tests" }], help = "Format and fix the code" }
 types = { cmd = "mypy", help = "Check the types" }

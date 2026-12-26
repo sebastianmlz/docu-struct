@@ -40,14 +40,11 @@ def validate_pdf_magic_bytes(pdf_bytes: bytes) -> None:
     to accept files with other bytes before the header.
     """
     if not pdf_bytes or len(pdf_bytes) < 5:
-        raise InvalidPDFMagicBytesError("El archivo está vacío o es demasiado pequeño para ser un PDF válido.")
+        raise InvalidPDFMagicBytesError("The file is empty or too short to be a PDF.")
 
     header_chunk = pdf_bytes[:1024]
     if b"%PDF-" not in header_chunk:
-        raise InvalidPDFMagicBytesError(
-            "El archivo cargado no contiene la firma binaria requerida (%PDF-). "
-            "Posible archivo ejecutable, HTML o script malicioso camuflado."
-        )
+        raise InvalidPDFMagicBytesError("The file lacks the required PDF signature (%PDF-).")
 
 
 def sanitize_filename(raw_filename: str | None) -> str:
@@ -168,10 +165,7 @@ class ConcurrencyGuard:
                 "All %d processing slots are taken. Rejecting the document.",
                 self._max_slots,
             )
-            raise ServerCapacityExceededError(
-                f"El servidor ha alcanzado su capacidad máxima simultánea ({self._max_slots} documentos). "
-                "Por favor intenta nuevamente en unos segundos para evitar saturación de memoria."
-            )
+            raise ServerCapacityExceededError("All processing slots are in use.")
 
         await sem.acquire()
         async with self._lock:

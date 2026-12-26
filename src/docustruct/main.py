@@ -7,14 +7,21 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
+from fastapi.responses import JSONResponse
 from fastapi.routing import iter_route_contexts
 from fastapi.staticfiles import StaticFiles
+from pydantic import TypeAdapter
+from starlette.datastructures import Headers
+from starlette.exceptions import HTTPException
 
 from docustruct.api.router import api_router
 from docustruct.core.config import settings
 from docustruct.core.logging import set_request_id, setup_logging
 from docustruct.core.telemetry import telemetry_registry
+from docustruct.schemas.api_response import ApiError, StreamEvent, TelemetryResponse
 from docustruct.web.router import web_router
 
 logger = logging.getLogger("docustruct.main")
@@ -58,11 +65,41 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    description="Extrae tablas, documentos de identidad, firmas y texto de PDFs y los devuelve en JSON.",
+    description="Extract tables, identity documents, signatures and text from PDFs as JSON.",
     lifespan=lifespan,
     docs_url="/docs",
     redoc_url="/redoc",
 )
+
+
+@app.exception_handler(HTTPException)
+async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
+    if isinstance(exc.detail, ApiError):
+        error = exc.detail
+    elif exc.status_code == 404:
+        error = ApiError(code="not_found", message="Resource not found.")
+    elif exc.status_code == 405:
+        error = ApiError(code="method_not_allowed", message="Method not allowed.")
+    else:
+        error = ApiError(code="http_error", message="The request could not be processed.")
+    return JSONResponse(error.model_dump(), status_code=exc.status_code, headers=exc.headers)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    error = ApiError(code="validation_error", message="The request is invalid.")
+    return JSONResponse(error.model_dump(), status_code=422)
+
+
+class ApiCORSMiddleware(CORSMiddleware):
+    def preflight_response(self, request_headers: Headers) -> Response:
+        response = super().preflight_response(request_headers)
+        if response.status_code == 400:
+            error = ApiError(code="cors_denied", message="The CORS request was denied.")
+            del response.headers["content-length"]
+            del response.headers["content-type"]
+            return JSONResponse(error.model_dump(), status_code=400, headers=response.headers)
+        return response
 
 
 def _route_template(request: Request) -> str:
@@ -77,33 +114,45 @@ def _route_template(request: Request) -> str:
 
 
 @app.middleware("http")
-async def telemetry_and_request_id_middleware(request: Request, call_next):
-    """Gives each request an X-Request-ID and measures its latency for the metrics."""
-    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
-    set_request_id(request_id)
+async def record_request_metrics(request: Request, call_next):
     start_time = time.perf_counter()
-
+    status_code = 500
     try:
-        response: Response = await call_next(request)
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
     finally:
-        duration = time.perf_counter() - start_time
-        # Record 500 if the request failed before there was a response.
-        status_code = getattr(locals().get("response"), "status_code", 500)
         telemetry_registry.record_request(
             method=request.method,
             endpoint=_route_template(request),
             status_code=status_code,
-            duration_seconds=duration,
+            duration_seconds=time.perf_counter() - start_time,
         )
 
-    response.headers["X-Request-ID"] = request_id
-    return response
+
+app.add_middleware(
+    ApiCORSMiddleware,
+    allow_origins=settings.cors_origins_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.middleware("http")
-async def add_security_headers(request: Request, call_next):
-    """Adds headers against content sniffing, clickjacking, script injection and cross-origin leaks."""
-    response = await call_next(request)
+async def add_response_headers(request: Request, call_next):
+    """Attach request IDs and security headers even when request processing or telemetry fails."""
+    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    set_request_id(request_id)
+
+    try:
+        response: Response = await call_next(request)
+    except Exception as exc:
+        logger.error("Unhandled request error: %s", type(exc).__name__)
+        error = ApiError(code="internal_error", message="An internal server error occurred.")
+        response = JSONResponse(error.model_dump(), status_code=500)
+
+    response.headers["X-Request-ID"] = request_id
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
@@ -126,14 +175,6 @@ async def add_security_headers(request: Request, call_next):
     return response
 
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origins_list,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -144,22 +185,59 @@ app.include_router(api_router)
 @app.get(
     "/metrics",
     response_class=Response,
-    summary="Métricas de observabilidad en formato estándar Prometheus (v0.0.4)",
-    tags=["Telemetría"],
+    summary="Prometheus metrics (v0.0.4)",
+    tags=["Telemetry"],
+    responses={
+        200: {
+            "description": "Operational metrics in Prometheus text exposition format.",
+            "content": {
+                "text/plain; version=0.0.4; charset=utf-8": {
+                    "schema": {"type": "string"},
+                }
+            },
+        },
+        404: {"model": ApiError, "description": "Metrics endpoint is disabled."},
+        500: {"model": ApiError, "description": "Internal server error."},
+    },
 )
 async def prometheus_metrics():
     """Export operational metrics in Prometheus format."""
     if not settings.METRICS_ENABLED:
-        return Response(content="Métricas deshabilitadas.\n", status_code=404, media_type="text/plain")
+        return JSONResponse(
+            ApiError(code="metrics_disabled", message="Metrics are disabled.").model_dump(), status_code=404
+        )
     exposition = telemetry_registry.generate_prometheus_exposition()
     return Response(content=exposition, media_type="text/plain; version=0.0.4; charset=utf-8")
 
 
 @app.get(
     "/api/v1/telemetry",
-    summary="Resumen operacional en formato JSON",
-    tags=["Telemetría"],
+    response_model=TelemetryResponse,
+    summary="Operational summary as JSON",
+    tags=["Telemetry"],
+    responses={500: {"model": ApiError, "description": "Internal server error."}},
 )
 async def json_telemetry():
     """Return operational statistics as JSON."""
     return telemetry_registry.to_json()
+
+
+def _custom_openapi():
+    if app.openapi_schema is not None:
+        return app.openapi_schema
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        description=app.description,
+        routes=app.routes,
+    )
+    stream_schema = TypeAdapter(StreamEvent).json_schema(ref_template="#/components/schemas/{model}")
+    components_schemas = schema.setdefault("components", {}).setdefault("schemas", {})
+    for name, definition in stream_schema.pop("$defs", {}).items():
+        components_schemas.setdefault(name, definition)
+    components_schemas["StreamEvent"] = stream_schema
+    app.openapi_schema = schema
+    return app.openapi_schema
+
+
+app.openapi = _custom_openapi  # type: ignore[method-assign]
