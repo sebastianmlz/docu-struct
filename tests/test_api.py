@@ -1,6 +1,7 @@
 """Integration tests for FastAPI endpoints and document processing API."""
 
 import io
+import runpy
 from unittest.mock import patch
 
 import pypdfium2 as pdfium
@@ -8,6 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from docustruct import main
+from docustruct.core.config import settings
 from docustruct.core.security import ServerCapacityExceededError
 from docustruct.main import app
 from docustruct.schemas.document import (
@@ -209,6 +212,18 @@ def test_framework_errors():
     invalid = client.post("/api/v1/documents/process", data={"file": "private text"})
     assert invalid.status_code == 422
     assert invalid.json() == {"code": "validation_error", "message": "The request is invalid."}
+
+
+@pytest.mark.parametrize(("method", "status"), [("POST", 200), ("DELETE", 400)])
+def test_cors_preflight_methods(method, status):
+    with patch.object(settings, "CORS_ORIGINS", "*"):
+        cors_app = runpy.run_path(main.__file__)["app"]
+    response = TestClient(cors_app).options(
+        "/api/v1/documents/process", headers={"Origin": "https://example.com", "Access-Control-Request-Method": method}
+    )
+    assert response.status_code == status
+    assert set(response.headers["access-control-allow-methods"].split(", ")) == {"GET", "POST", "OPTIONS"}
+    assert "access-control-allow-credentials" not in response.headers
 
 
 def test_cors_error_preserves_preflight_headers():
