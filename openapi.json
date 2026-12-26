@@ -3,7 +3,7 @@
   "info": {
     "title": "DocuStruct - Heterogeneous Document Analyzer",
     "description": "Extract tables, identity documents, signatures and text from PDFs as JSON.",
-    "version": "0.3.0"
+    "version": "1.0.0"
   },
   "paths": {
     "/api/v1/documents/process": {
