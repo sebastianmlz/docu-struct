@@ -1,11 +1,21 @@
 """Document processing REST endpoints with standalone security hardening."""
 
 import asyncio
+import json
 import logging
 import time
 import uuid
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import AsyncExitStack
+from dataclasses import dataclass
+from typing import Annotated
 
-from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
+from fastapi.responses import StreamingResponse
+from fastapi.routing import APIRoute
+from starlette.datastructures import FormData
+from starlette.formparsers import MultiPartException, MultiPartParser
+from starlette.types import Receive, Scope, Send
 
 from docustruct.core.cache import document_cache
 from docustruct.core.config import settings
@@ -31,6 +41,7 @@ from docustruct.services.pdf_converter import (
     ExceededPageLimitError,
     PageDimensionExceededError,
     PDFConverterService,
+    RenderedDocument,
 )
 from docustruct.services.postprocessor import DocumentPostprocessor
 from docustruct.services.vision_extractor import (
@@ -40,22 +51,76 @@ from docustruct.services.vision_extractor import (
 )
 
 logger = logging.getLogger("docustruct.api.documents")
-router = APIRouter()
 
 
-@router.post(
-    "/process",
-    response_model=DocumentProcessResponse,
-    status_code=status.HTTP_200_OK,
-    summary="Process a PDF",
-    description="Extract tables, identity documents, signatures and text from a PDF.",
-    responses={code: {"model": ApiError} for code in (400, 413, 422, 429, 500, 502, 503, 504)},
-)
-async def process_document(
+def upload_too_large() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+        detail=ApiError(
+            code="file_too_large", message=f"The file exceeds the size limit of {settings.MAX_UPLOAD_SIZE_MB} MB."
+        ),
+    )
+
+
+async def bounded_body(request: Request) -> AsyncGenerator[bytes, None]:
+    # Allow space for the multipart headers and boundaries.
+    remaining = settings.max_upload_size_bytes + 64 * 1024
+    async for chunk in request.stream():
+        remaining -= len(chunk)
+        if remaining < 0:
+            raise upload_too_large()
+        yield chunk
+
+
+class PDFParser(MultiPartParser):
+    file_size = 0
+
+    def on_part_data(self, data: bytes, start: int, end: int) -> None:
+        if self._current_part.file is not None:
+            self.file_size += end - start
+            if self.file_size > self.spool_max_size:
+                raise upload_too_large()
+        super().on_part_data(data, start, end)
+
+
+class PDFRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request: Request) -> Response:
+            if request.headers.get("content-type", "").partition(";")[0].strip().lower() == "multipart/form-data":
+                parser = PDFParser(request.headers, bounded_body(request), max_files=1)
+                parser.spool_max_size = settings.max_upload_size_bytes
+                try:
+                    # FastAPI reuses this form for validation and closes it after the request.
+                    request._form = await parser.parse()
+                except MultiPartException as exc:
+                    raise HTTPException(400) from exc
+            else:
+                request._form = FormData()
+            return await handler(request)
+
+        return handle
+
+
+router = APIRouter(route_class=PDFRoute)
+
+
+@dataclass
+class ProcessingJob:
+    document_id: str
+    filename: str
+    pdf_bytes: bytes
+    cache_key: str
+    start_time: float
+    slot: AsyncExitStack
+
+
+async def prepare_document(
     request: Request,
     response: Response,
     file: UploadFile = File(..., description="PDF to process"),
-) -> DocumentProcessResponse:
+) -> AsyncIterator[ProcessingJob | DocumentProcessResponse]:
     start_time = time.perf_counter()
     document_id = str(uuid.uuid4())
 
@@ -98,14 +163,6 @@ async def process_document(
             detail=ApiError(code="empty_file", message="The uploaded file is empty."),
         )
 
-    if len(pdf_bytes) > settings.max_upload_size_bytes:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail=ApiError(
-                code="file_too_large", message=f"The file exceeds the size limit of {settings.MAX_UPLOAD_SIZE_MB} MB."
-            ),
-        )
-
     try:
         validate_pdf_magic_bytes(pdf_bytes)
     except InvalidPDFMagicBytesError as exc:
@@ -131,21 +188,47 @@ async def process_document(
         result_copy.message = "Document served from the cache."
         telemetry_registry.record_document_processed()
         logger.info("Served from the cache (ID: %s) in %.4fs", document_id, elapsed_time)
-        return result_copy
+        yield result_copy
+        return
 
     telemetry_registry.record_cache_miss()
     response.headers["X-Cache-Status"] = "MISS"
 
+    try:
+        async with AsyncExitStack() as slot:
+            await slot.enter_async_context(concurrency_guard.acquire_slot())
+            yield ProcessingJob(document_id, filename, pdf_bytes, cache_key, start_time, slot)
+    except ServerCapacityExceededError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=ApiError(code="server_busy", message="All processing slots are in use. Try again later."),
+            headers={"Retry-After": "5"},
+        ) from exc
+
+
+PreparedDocument = Annotated[ProcessingJob | DocumentProcessResponse, Depends(prepare_document)]
+
+
+async def analyze(job: ProcessingJob, progress: Callable[[int, int], None] | None = None) -> DocumentProcessResponse:
+    document_id = job.document_id
+    render: asyncio.Task[RenderedDocument] | None = None
+
     async def _execute_analysis():
+        nonlocal render
         # Rendering with pypdfium2, in memory and in a thread so the event loop stays free.
         pdf_converter = PDFConverterService()
-        rendered_doc = await asyncio.to_thread(pdf_converter.convert, pdf_bytes)
+        render = asyncio.create_task(asyncio.to_thread(pdf_converter.convert, job.pdf_bytes))
+        rendered_doc = await asyncio.shield(render)
 
+        completed = 0
+        if progress:
+            progress(completed, rendered_doc.total_pages)
         vision_service = VisionExtractorService()
         # Limits the concurrent model calls of one document.
         page_sem = asyncio.Semaphore(settings.PAGE_EXTRACTION_CONCURRENCY)
 
         async def _extract_single_page(page):
+            nonlocal completed
             async with page_sem:
                 logger.info(
                     "Sending page %d/%d to the model",
@@ -153,16 +236,26 @@ async def process_document(
                     rendered_doc.total_pages,
                 )
                 try:
-                    return await vision_service.aextract_page(
+                    result = await vision_service.aextract_page(
                         image_base64_uri=page.image_base64_uri,
                         page_number=page.page_number,
                         total_pages=rendered_doc.total_pages,
                         max_attempts=4,
                     )
                 except ExtractionModelError:
-                    return None
+                    result = None
+                completed += 1
+                if progress:
+                    progress(completed, rendered_doc.total_pages)
+                return result
 
-        raw_extractions = await asyncio.gather(*[_extract_single_page(p) for p in rendered_doc.pages])
+        tasks = [asyncio.create_task(_extract_single_page(page)) for page in rendered_doc.pages]
+        try:
+            raw_extractions = await asyncio.gather(*tasks)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
         page_extractions = [result for result in raw_extractions if result is not None]
         if not page_extractions:
             raise ExtractionModelError("No pages could be extracted.")
@@ -170,7 +263,7 @@ async def process_document(
         postprocessor = DocumentPostprocessor()
         unified_result = postprocessor.process(
             document_id=document_id,
-            filename=filename,
+            filename=job.filename,
             pages=page_extractions,
         )
 
@@ -180,18 +273,20 @@ async def process_document(
         return unified_result
 
     try:
-        async with concurrency_guard.acquire_slot():
-            unified_result = await asyncio.wait_for(
-                _execute_analysis(),
-                timeout=settings.DOCUMENT_TIMEOUT_SECONDS,
-            )
-
-    except ServerCapacityExceededError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=ApiError(code="server_busy", message="All processing slots are in use. Try again later."),
-            headers={"Retry-After": "5"},
-        ) from exc
+        try:
+            unified_result = await asyncio.wait_for(_execute_analysis(), timeout=settings.DOCUMENT_TIMEOUT_SECONDS)
+        except asyncio.CancelledError:
+            if render is not None:
+                await asyncio.shield(asyncio.gather(render, return_exceptions=True))
+            raise
+        finally:
+            if render is not None and not render.done():
+                # A timeout cannot stop the renderer thread. Transfer its slot to the cleanup task.
+                cleanup = asyncio.create_task(release_after_render(render, job.slot.pop_all()))
+                pending_cleanup.add(cleanup)
+                cleanup.add_done_callback(pending_cleanup.discard)
+            else:
+                await job.slot.aclose()
     except TimeoutError as exc:
         logger.error("Time limit exceeded (ID: %s, %ds)", document_id, settings.DOCUMENT_TIMEOUT_SECONDS)
         raise HTTPException(
@@ -230,7 +325,7 @@ async def process_document(
             detail=ApiError(code="extraction_failed", message="Could not extract any pages."),
         ) from exc
 
-    elapsed_time = time.perf_counter() - start_time
+    elapsed_time = time.perf_counter() - job.start_time
     total_pages = unified_result.total_pages
     metrics = ProcessingMetrics(
         total_pages_processed=total_pages,
@@ -254,6 +349,103 @@ async def process_document(
 
     telemetry_registry.record_document_processed()
     if not partial:
-        document_cache.set(cache_key, final_response)
+        document_cache.set(job.cache_key, final_response)
 
     return final_response
+
+
+pending_cleanup: set[asyncio.Task[None]] = set()
+
+
+async def release_after_render(render: asyncio.Task[RenderedDocument], slot: AsyncExitStack) -> None:
+    async with slot:
+        await asyncio.gather(render, return_exceptions=True)
+
+
+@router.post(
+    "/process",
+    response_model=DocumentProcessResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Process a PDF",
+    description="Extract tables, identity documents, signatures and text from a PDF.",
+    responses={code: {"model": ApiError} for code in (400, 413, 422, 429, 500, 502, 503, 504)},
+)
+async def process_document(
+    document: PreparedDocument,
+) -> DocumentProcessResponse:
+    if isinstance(document, DocumentProcessResponse):
+        return document
+    return await analyze(document)
+
+
+class DocumentStream(StreamingResponse):
+    body_iterator: AsyncGenerator[str, None]
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # ASGI 2.4 send failures cannot detect a disconnect between progress events.
+        stream = asyncio.create_task(self.stream_response(send))
+        disconnect = asyncio.create_task(self.listen_for_disconnect(receive))
+        try:
+            done, _ = await asyncio.wait({stream, disconnect}, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+        finally:
+            stream.cancel()
+            disconnect.cancel()
+            await asyncio.gather(stream, disconnect, return_exceptions=True)
+            await self.body_iterator.aclose()
+
+
+async def stream_events(document: ProcessingJob | DocumentProcessResponse) -> AsyncGenerator[str, None]:
+    if isinstance(document, DocumentProcessResponse):
+        yield json.dumps({"type": "result", "result": document.model_dump(mode="json")}) + "\n"
+        return
+
+    events: asyncio.Queue[dict] = asyncio.Queue()
+
+    def progress(completed: int, total: int) -> None:
+        events.put_nowait({"type": "progress", "completed_pages": completed, "total_pages": total})
+
+    async def produce(job: ProcessingJob) -> None:
+        try:
+            result = await analyze(job, progress)
+            events.put_nowait({"type": "result", "result": result.model_dump(mode="json")})
+        except (Exception, asyncio.CancelledError) as exc:
+            producer = asyncio.current_task()
+            if isinstance(exc, asyncio.CancelledError) and producer is not None and producer.cancelling():
+                raise
+            if isinstance(exc, HTTPException) and isinstance(exc.detail, ApiError):
+                error = exc.detail
+            else:
+                logger.error("Document stream failed (ID: %s): %s", job.document_id, type(exc).__name__)
+                error = ApiError(code="internal_error", message="An internal server error occurred.")
+            events.put_nowait({"type": "error", "error": error.model_dump()})
+
+    task = asyncio.create_task(produce(document))
+    try:
+        while True:
+            event = await events.get()
+            yield json.dumps(event) + "\n"
+            if event["type"] != "progress":
+                return
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@router.post(
+    "/process/stream",
+    response_class=StreamingResponse,
+    summary="Process a PDF with live page progress",
+    responses={
+        200: {"content": {"application/x-ndjson": {"schema": {"type": "string"}}}},
+        **{code: {"model": ApiError} for code in (400, 413, 422, 429, 500, 503)},
+    },
+)
+async def stream_document(document: PreparedDocument) -> StreamingResponse:
+    cached = isinstance(document, DocumentProcessResponse)
+    return DocumentStream(
+        stream_events(document),
+        media_type="application/x-ndjson",
+        headers={"X-Cache-Status": "HIT" if cached else "MISS", "X-Accel-Buffering": "no"},
+    )

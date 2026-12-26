@@ -94,6 +94,7 @@ Then open http://localhost:8000 to use the web interface (in Spanish), or http:/
 | Method | Path | What it does |
 | --- | --- | --- |
 | POST | `/api/v1/documents/process` | Takes the PDF in the `file` field and returns the JSON |
+| POST | `/api/v1/documents/process/stream` | Streams page progress and the result as NDJSON |
 | GET | `/api/v1/health` | Service status and configured model |
 | GET | `/metrics` | Metrics in Prometheus format |
 | GET | `/api/v1/telemetry` | The same metrics, as JSON |
@@ -114,6 +115,26 @@ Inside `data`, the response has:
 - `pages`: the blocks of each page, in reading order.
 
 Next to `data`, `metrics` says how many pages were processed, how long it took and which model was used.
+
+### Live progress
+
+Use the same multipart `file` field. The `-N` option makes curl print each event as it arrives.
+
+```bash
+curl -N -F "file=@document.pdf" http://localhost:8000/api/v1/documents/process/stream
+```
+
+Upload, rate limit and capacity errors use the HTTP errors below. Once the stream starts, HTTP 200
+returns one JSON object per line (`application/x-ndjson`). Read through the final event.
+
+- After rendering, `{"type":"progress","completed_pages":0,"total_pages":2}` gives the page count.
+  Each page that finishes adds one to `completed_pages`, including failed pages. Pages can finish in any order.
+- A final `result` event carries the full response from `/process` in its `result` field, including partial results.
+  A cache hit sends only this event.
+- A final `error` event carries the same error object as an HTTP error, for example
+  `{"type":"error","error":{"code":"extraction_failed","message":"Could not extract any pages."}}`.
+
+If the connection closes before either final event, treat the response as incomplete.
 
 ### Errors
 
