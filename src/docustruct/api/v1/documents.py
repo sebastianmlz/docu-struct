@@ -84,11 +84,27 @@ class PDFParser(MultiPartParser):
         super().on_part_data(data, start, end)
 
 
+def check_rate_limit(request: Request) -> None:
+    allowed, retry_after = rate_limiter.is_allowed(
+        get_client_ip(request),
+        max_requests=settings.RATE_LIMIT_PROCESS_PER_MINUTE,
+        window_seconds=60,
+    )
+    if not allowed:
+        logger.warning("Rate limit exceeded on /process")
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=ApiError(code="rate_limit_exceeded", message="The processing rate limit was exceeded."),
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
 class PDFRoute(APIRoute):
     def get_route_handler(self):
         handler = super().get_route_handler()
 
         async def handle(request: Request) -> Response:
+            check_rate_limit(request)
             if request.headers.get("content-type", "").partition(";")[0].strip().lower() == "multipart/form-data":
                 parser = PDFParser(request.headers, bounded_body(request), max_files=1)
                 parser.spool_max_size = settings.max_upload_size_bytes
@@ -124,20 +140,6 @@ async def prepare_document(
 ) -> AsyncIterator[ProcessingJob | DocumentProcessResponse]:
     start_time = time.perf_counter()
     document_id = str(uuid.uuid4())
-
-    client_ip = get_client_ip(request)
-    allowed, retry_after = rate_limiter.is_allowed(
-        client_ip,
-        max_requests=settings.RATE_LIMIT_PROCESS_PER_MINUTE,
-        window_seconds=60,
-    )
-    if not allowed:
-        logger.warning("Rate limit exceeded on /process")
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=ApiError(code="rate_limit_exceeded", message="The processing rate limit was exceeded."),
-            headers={"Retry-After": str(retry_after)},
-        )
 
     filename = sanitize_filename(file.filename)
     # Logs name the document by its ID: a file name can hold personal data.
@@ -201,7 +203,7 @@ async def prepare_document(
         async with AsyncExitStack() as slot:
             await slot.enter_async_context(concurrency_guard.acquire_slot())
             if settings.DAILY_DOCUMENT_LIMIT:
-                retry_after = await asyncio.to_thread(reserve_document, client_ip)
+                retry_after = await asyncio.to_thread(reserve_document, get_client_ip(request))
                 if retry_after:
                     telemetry_registry.record_ratelimit_rejection()
                     raise HTTPException(
