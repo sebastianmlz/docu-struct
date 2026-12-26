@@ -1,9 +1,11 @@
 """Comprehensive tests for VisionExtractorService, LCEL chains, and security defenses."""
 
+import asyncio
 import hashlib
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from langchain_core.exceptions import ModelRateLimitError
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableLambda
 from pydantic import SecretStr
@@ -90,6 +92,48 @@ def test_get_llm_configures_gemini():
         llm = service._get_llm()
         assert isinstance(llm, ChatGoogleGenerativeAI)
         assert llm.model == "gemini-3.8-flash"
+
+
+@pytest.mark.parametrize("provider, model", [("OpenAI", "gpt-4o"), ("GoogleGenerativeAI", "gemini-3.8-flash")])
+def test_attempt_timeout_is_passed_to_provider(provider, model):
+    configured = Settings(
+        OPENAI_API_KEY=SecretStr("fake-openai-key"),
+        GEMINI_API_KEY=SecretStr("fake-gemini-key"),
+        DOCUMENT_TIMEOUT_SECONDS=600,
+        MODEL_ATTEMPT_TIMEOUT_SECONDS=12.5,
+        _env_file=None,
+    )
+    module = "docustruct.services.vision_extractor"
+    with patch(f"{module}.settings", configured), patch(f"{module}.Chat{provider}") as client:
+        VisionExtractorService(model_name=model)._get_llm()
+    assert client.call_args.kwargs.get("timeout") == 12.5
+
+
+async def test_one_chain_is_reused_for_concurrent_pages_and_retries():
+    calls = 0
+
+    async def answer(_messages):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ModelRateLimitError("test rate limit")
+        return model_answer(PageExtraction(page_number=1, blocks=[]))
+
+    llm = MagicMock()
+    llm.with_structured_output.return_value = RunnableLambda(answer)
+    service = VisionExtractorService()
+    with (
+        patch.object(service, "_get_llm", return_value=llm) as get_llm,
+        patch("docustruct.services.vision_extractor.asyncio.sleep", new_callable=AsyncMock),
+    ):
+        pages = await asyncio.gather(
+            service.aextract_page("uri", 1, 2, max_attempts=2),
+            service.aextract_page("uri", 2, 2, max_attempts=2),
+        )
+    assert [page.page_number for page in pages] == [1, 2]
+    assert calls == 3
+    get_llm.assert_called_once_with()
+    llm.with_structured_output.assert_called_once_with(PageExtraction, include_raw=True)
 
 
 def test_prompt_injection_defense_is_embedded():

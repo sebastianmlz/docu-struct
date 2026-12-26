@@ -155,7 +155,7 @@ def provider(monkeypatch):
     for name in ("OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
         monkeypatch.setattr(settings, name, SecretStr("fake-key"))
     monkeypatch.setattr(settings, "OPENAI_BASE_URL", f"{server.url}/v1")
-    monkeypatch.setattr(settings, "DOCUMENT_TIMEOUT_SECONDS", 60)
+    monkeypatch.setattr(settings, "MODEL_ATTEMPT_TIMEOUT_SECONDS", 60)
     monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", server.url)
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     for name in (
@@ -184,12 +184,8 @@ def sleep(monkeypatch):
 
 
 def service_with_real_client(monkeypatch, name, client_timeout=30):
-    # The client is the one the service builds. Only its time limit changes.
-    monkeypatch.setattr(settings, "DOCUMENT_TIMEOUT_SECONDS", client_timeout)
-    llm = VisionExtractorService(model_name=MODELS[name])._get_llm()
-    if name == "google":
-        llm.timeout = client_timeout
-    return VisionExtractorService(model_name=MODELS[name], llm_instance=llm)
+    monkeypatch.setattr(settings, "MODEL_ATTEMPT_TIMEOUT_SECONDS", client_timeout)
+    return VisionExtractorService(model_name=MODELS[name])
 
 
 async def extract_with_real_client(monkeypatch, name, client_timeout=30, max_attempts=4):

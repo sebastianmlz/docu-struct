@@ -90,6 +90,10 @@ GEMINI_API_KEY=your_key
 
 The default model is `gemini-3.5-flash-lite`. To use another one, set `OPENAI_MODEL`, which has that name even when the model is from Gemini; the provider is chosen from the model name. To use OpenAI, set `OPENAI_API_KEY` and a `gpt-...` model. With `OPENAI_BASE_URL` you can also point to an OpenAI-compatible server, such as Ollama or vLLM.
 
+Set `MODEL_ATTEMPT_TIMEOUT_SECONDS` to limit an individual Gemini or OpenAI extraction attempt (60 seconds by default).
+A timed-out attempt can be retried within the overall `DOCUMENT_TIMEOUT_SECONDS` budget (600 seconds by default).
+Set the attempt limit below the document limit to leave time for retries.
+
 The limits (file size, pages, DPI, requests per minute, cache, etc.) can also be changed with environment variables. They are all in `src/docustruct/core/config.py`.
 
 With uv, which also installs Python 3.12 if you don't have it:
