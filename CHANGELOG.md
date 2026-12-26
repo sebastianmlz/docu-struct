@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.0.0 - 2026-12-26
+
+- **Compatibility.** HTTP errors now return a stable `code` and an English `message` in place of `detail`.
+  Partial results now list error objects in `errors` instead of strings, one per failed page.
+  Clients should use `code` for decisions. See [openapi.json](openapi.json) for the full API contract.
+- **Live progress.** `POST /api/v1/documents/process/stream` streams page progress as NDJSON.
+  Read through the final `result` or `error` event, even on HTTP 200.
+- **Upload privacy.** The upload form explains how the service handles documents. Cache hits now use
+  the current upload's sanitized filename and a new document ID.
+- **Daily limit.** Set `DAILY_DOCUMENT_LIMIT` to cap processing attempts per IP across both upload endpoints.
+  SQLite stores the counts. The limit resets at midnight UTC and excludes cache hits. It is off by default.
+- **Table exports.** Send one table from `data.unified_tables` to `POST /api/v1/tables/export/{format}`
+  to download it as CSV or XLSX. Exports use no model calls or daily quota.
+
 ## 0.3.0 - 2026-12-25
 
 - **Tables.** Each table in `data.unified_tables` now lists its `source_pages` and `joins`. Each join records

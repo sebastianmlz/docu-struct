@@ -1,6 +1,6 @@
 [project]
 name = "docustruct"
-version = "0.3.0"
+version = "1.0.0"
 description = "FastAPI service that reads PDFs and returns their content as JSON."
 license = "MIT"
 requires-python = ">=3.12"
