@@ -2,6 +2,8 @@
 
 import logging
 import threading
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 
 import pypdfium2 as pdfium
 from pydantic import BaseModel, Field
@@ -22,6 +24,19 @@ def has_pending_conversions() -> bool:
     """Count workers waiting to enter PDFium as well as the one rendering."""
     with _conversion_count_lock:
         return _conversion_count > 0
+
+
+@contextmanager
+def _pdfium_worker() -> Iterator[None]:
+    global _conversion_count
+    with _conversion_count_lock:
+        _conversion_count += 1
+    try:
+        with _PDFIUM_LOCK:
+            yield
+    finally:
+        with _conversion_count_lock:
+            _conversion_count -= 1
 
 
 class PDFProcessingError(Exception):
@@ -72,22 +87,21 @@ class PDFConverterService:
 
     def convert(self, pdf_bytes: bytes) -> RenderedDocument:
         """Renders the pages of a PDF to images in memory. It blocks, so async code must call it in a thread."""
-        global _conversion_count
-        with _conversion_count_lock:
-            _conversion_count += 1
-        try:
-            with _PDFIUM_LOCK:
-                return self._convert(pdf_bytes)
-        finally:
-            with _conversion_count_lock:
-                _conversion_count -= 1
+        with _pdfium_worker():
+            return self._convert(pdf_bytes)
 
-    def _convert(self, pdf_bytes: bytes) -> RenderedDocument:
-        """Checks the integrity and length of the document first, then renders it. Needs _PDFIUM_LOCK."""
+    def validate(self, pdf_bytes: bytes) -> None:
+        """Check that the PDF opens and all pages fit the limits without rendering images."""
+        with _pdfium_worker(), self._open_pdf(pdf_bytes) as (pdf_doc, total_pages):
+            for page_index in range(total_pages):
+                with closing(pdf_doc.get_page(page_index)) as page:
+                    self._check_dimensions(page, page_index)
+
+    @contextmanager
+    def _open_pdf(self, pdf_bytes: bytes) -> Iterator[tuple[pdfium.PdfDocument, int]]:
         if not pdf_bytes or len(pdf_bytes) < 10:
             raise CorruptPDFError("The file is empty or too short.")
 
-        pdf_doc = None
         try:
             pdf_doc = pdfium.PdfDocument(pdf_bytes)
         except Exception as exc:
@@ -96,26 +110,34 @@ class PDFConverterService:
 
         try:
             total_pages = len(pdf_doc)
-            logger.info("PDF opened. Pages: %d", total_pages)
-
             if total_pages == 0:
                 raise EmptyPDFError("The PDF has no pages.")
 
             if total_pages > self.max_pages:
                 raise ExceededPageLimitError(f"The PDF exceeds the limit of {self.max_pages} pages.")
 
+            yield pdf_doc, total_pages
+        finally:
+            pdf_doc.close()
+
+    @staticmethod
+    def _check_dimensions(page: pdfium.PdfPage, page_index: int) -> None:
+        w_pts, h_pts = page.get_size()
+        if w_pts > settings.MAX_PAGE_DIMENSION_POINTS or h_pts > settings.MAX_PAGE_DIMENSION_POINTS:
+            raise PageDimensionExceededError(
+                f"Page {page_index + 1} exceeds the maximum dimensions "
+                f"({w_pts:.0f}x{h_pts:.0f} > {settings.MAX_PAGE_DIMENSION_POINTS} pts)."
+            )
+
+    def _convert(self, pdf_bytes: bytes) -> RenderedDocument:
+        """Check the document and render it. Needs _PDFIUM_LOCK."""
+        with self._open_pdf(pdf_bytes) as (pdf_doc, total_pages):
+            logger.info("PDF opened. Pages: %d", total_pages)
             rendered_pages: list[RenderedPage] = []
 
             for page_index in range(total_pages):
-                page = None
-                try:
-                    page = pdf_doc.get_page(page_index)
-                    w_pts, h_pts = page.get_size()
-                    if w_pts > settings.MAX_PAGE_DIMENSION_POINTS or h_pts > settings.MAX_PAGE_DIMENSION_POINTS:
-                        raise PageDimensionExceededError(
-                            f"Page {page_index + 1} exceeds the maximum dimensions "
-                            f"({w_pts:.0f}x{h_pts:.0f} > {settings.MAX_PAGE_DIMENSION_POINTS} pts)."
-                        )
+                with closing(pdf_doc.get_page(page_index)) as page:
+                    self._check_dimensions(page, page_index)
 
                     # Render at the scale of the DPI.
                     rendered_image = page.render(scale=self.render_scale).to_pil()
@@ -137,16 +159,8 @@ class PDFConverterService:
                         rendered_image.width,
                         rendered_image.height,
                     )
-                finally:
-                    if page is not None:
-                        page.close()
-
             return RenderedDocument(
                 total_pages=total_pages,
                 dpi=self.dpi,
                 pages=rendered_pages,
             )
-
-        finally:
-            if pdf_doc is not None:
-                pdf_doc.close()

@@ -5,8 +5,8 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
-from contextlib import AsyncExitStack
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
+from contextlib import AsyncExitStack, contextmanager
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -115,6 +115,48 @@ class ProcessingJob:
     cache_key: str
     start_time: float
     slot: AsyncExitStack
+    deadline: float | None
+
+
+def model_not_configured() -> HTTPException:
+    logger.error("Model credentials are not configured")
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=ApiError(code="model_not_configured", message="The model is not configured."),
+    )
+
+
+def processing_timeout(document_id: str) -> HTTPException:
+    logger.error("Time limit exceeded (ID: %s, %ds)", document_id, settings.DOCUMENT_TIMEOUT_SECONDS)
+    return HTTPException(
+        status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+        detail=ApiError(
+            code="processing_timeout",
+            message=f"Processing exceeded the time limit of {settings.DOCUMENT_TIMEOUT_SECONDS} seconds.",
+        ),
+    )
+
+
+@contextmanager
+def translate_pdf_errors() -> Iterator[None]:
+    try:
+        yield
+    except CorruptPDFError as exc:
+        raise HTTPException(400, ApiError(code="corrupt_pdf", message="The PDF is invalid or damaged.")) from exc
+    except EmptyPDFError as exc:
+        raise HTTPException(400, ApiError(code="empty_pdf", message="The PDF has no pages.")) from exc
+    except ExceededPageLimitError as exc:
+        raise HTTPException(
+            400,
+            ApiError(
+                code="page_limit_exceeded",
+                message=f"The PDF exceeds the limit of {settings.MAX_PAGES_PER_DOCUMENT} pages.",
+            ),
+        ) from exc
+    except PageDimensionExceededError as exc:
+        raise HTTPException(
+            400, ApiError(code="page_too_large", message="A page exceeds the maximum dimensions.")
+        ) from exc
 
 
 async def prepare_document(
@@ -196,11 +238,16 @@ async def prepare_document(
 
     telemetry_registry.record_cache_miss()
     response.headers["X-Cache-Status"] = "MISS"
+    if not settings.is_llm_configured:
+        raise model_not_configured()
 
     try:
         async with AsyncExitStack() as slot:
             await slot.enter_async_context(concurrency_guard.acquire_slot())
+            deadline = None
             if settings.DAILY_DOCUMENT_LIMIT:
+                deadline = asyncio.get_running_loop().time() + settings.DOCUMENT_TIMEOUT_SECONDS
+                await validate_before_quota(pdf_bytes, slot, deadline, document_id)
                 retry_after = await asyncio.to_thread(reserve_document, client_ip)
                 if retry_after:
                     telemetry_registry.record_ratelimit_rejection()
@@ -211,7 +258,7 @@ async def prepare_document(
                         ),
                         headers={"Retry-After": str(retry_after)},
                     )
-            yield ProcessingJob(document_id, filename, pdf_bytes, cache_key, start_time, slot)
+            yield ProcessingJob(document_id, filename, pdf_bytes, cache_key, start_time, slot, deadline)
     except QuotaUnavailableError as exc:
         raise HTTPException(
             503,
@@ -294,50 +341,24 @@ async def analyze(job: ProcessingJob, progress: Callable[[int, int], None] | Non
 
     try:
         try:
-            unified_result = await asyncio.wait_for(_execute_analysis(), timeout=settings.DOCUMENT_TIMEOUT_SECONDS)
+            timeout: float = settings.DOCUMENT_TIMEOUT_SECONDS
+            if job.deadline is not None:
+                timeout = job.deadline - asyncio.get_running_loop().time()
+            with translate_pdf_errors():
+                unified_result = await asyncio.wait_for(_execute_analysis(), timeout=timeout)
         except asyncio.CancelledError:
             if render is not None:
                 await asyncio.shield(asyncio.gather(render, return_exceptions=True))
             raise
         finally:
             if render is not None and not render.done():
-                # A timeout cannot stop the renderer thread. Transfer its slot to the cleanup task.
-                cleanup = asyncio.create_task(release_after_render(render, job.slot.pop_all()))
-                pending_cleanup.add(cleanup)
-                cleanup.add_done_callback(pending_cleanup.discard)
+                keep_slot_until_finished(render, job.slot)
             else:
                 await job.slot.aclose()
     except TimeoutError as exc:
-        logger.error("Time limit exceeded (ID: %s, %ds)", document_id, settings.DOCUMENT_TIMEOUT_SECONDS)
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail=ApiError(
-                code="processing_timeout",
-                message=f"Processing exceeded the time limit of {settings.DOCUMENT_TIMEOUT_SECONDS} seconds.",
-            ),
-        ) from exc
-    except CorruptPDFError as exc:
-        raise HTTPException(400, ApiError(code="corrupt_pdf", message="The PDF is invalid or damaged.")) from exc
-    except EmptyPDFError as exc:
-        raise HTTPException(400, ApiError(code="empty_pdf", message="The PDF has no pages.")) from exc
-    except ExceededPageLimitError as exc:
-        raise HTTPException(
-            400,
-            ApiError(
-                code="page_limit_exceeded",
-                message=f"The PDF exceeds the limit of {settings.MAX_PAGES_PER_DOCUMENT} pages.",
-            ),
-        ) from exc
-    except PageDimensionExceededError as exc:
-        raise HTTPException(
-            400, ApiError(code="page_too_large", message="A page exceeds the maximum dimensions.")
-        ) from exc
+        raise processing_timeout(document_id) from exc
     except OpenAIConfigurationError as exc:
-        logger.error("Model credentials are not configured")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=ApiError(code="model_not_configured", message="The model is not configured."),
-        ) from exc
+        raise model_not_configured() from exc
     except ExtractionModelError as exc:
         logger.error("Model extraction failed (ID: %s)", document_id)
         raise HTTPException(
@@ -378,9 +399,31 @@ async def analyze(job: ProcessingJob, progress: Callable[[int, int], None] | Non
 pending_cleanup: set[asyncio.Task[None]] = set()
 
 
-async def release_after_render(render: asyncio.Task[RenderedDocument], slot: AsyncExitStack) -> None:
+def keep_slot_until_finished(worker: asyncio.Task[RenderedDocument] | asyncio.Task[None], slot: AsyncExitStack) -> None:
+    # Cancelling the await cannot stop PDFium running in a worker thread.
+    cleanup = asyncio.create_task(release_after_worker(worker, slot.pop_all()))
+    pending_cleanup.add(cleanup)
+    cleanup.add_done_callback(pending_cleanup.discard)
+
+
+async def release_after_worker(
+    worker: asyncio.Task[RenderedDocument] | asyncio.Task[None], slot: AsyncExitStack
+) -> None:
     async with slot:
-        await asyncio.gather(render, return_exceptions=True)
+        await asyncio.gather(worker, return_exceptions=True)
+
+
+async def validate_before_quota(pdf_bytes: bytes, slot: AsyncExitStack, deadline: float, document_id: str) -> None:
+    validation = asyncio.create_task(asyncio.to_thread(PDFConverterService().validate, pdf_bytes))
+    try:
+        with translate_pdf_errors():
+            async with asyncio.timeout_at(deadline):
+                await asyncio.shield(validation)
+    except TimeoutError as exc:
+        raise processing_timeout(document_id) from exc
+    finally:
+        if not validation.done():
+            keep_slot_until_finished(validation, slot)
 
 
 _CACHE_STATUS_HEADER = {
@@ -409,9 +452,10 @@ _PRE_STREAM_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
     500: {"model": ApiError, "description": "Internal server error."},
     503: {
         "model": ApiError,
-        "description": "Server busy or daily quota storage unavailable.",
+        "description": "Server busy, daily quota storage unavailable, or model not configured.",
         "headers": _RETRY_AFTER_HEADER,
     },
+    504: {"model": ApiError, "description": "Document processing timed out."},
 }
 
 
@@ -429,12 +473,6 @@ _PRE_STREAM_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
         },
         **_PRE_STREAM_ERROR_RESPONSES,
         502: {"model": ApiError, "description": "Model extraction failed."},
-        503: {
-            "model": ApiError,
-            "description": "Server busy, daily quota storage unavailable, or model not configured.",
-            "headers": _RETRY_AFTER_HEADER,
-        },
-        504: {"model": ApiError, "description": "Document processing timed out."},
     },
 )
 async def process_document(

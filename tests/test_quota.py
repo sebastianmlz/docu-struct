@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from docustruct.core.cache import document_cache
 from docustruct.core.config import Settings, settings
@@ -68,6 +68,58 @@ def test_configured_daily_limit(quota, monkeypatch):
     assert blocked.status_code == 429
     assert blocked.json()["code"] == "daily_limit_exceeded"
     assert quota.await_count == 2
+
+
+@pytest.mark.parametrize("route", [PROCESS, PROCESS + "/stream"])
+def test_unconfigured_model_does_not_use_daily_quota(quota, monkeypatch, route):
+    client = TestClient(app)
+    files = {"file": ("test.pdf", create_synthetic_pdf(1), "application/pdf")}
+    with monkeypatch.context() as unavailable:
+        for key in ("OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+            unavailable.setattr(settings, key, SecretStr(""))
+        rejected = client.post(route, files=files)
+    assert rejected.status_code == 503
+    assert rejected.json()["code"] == "model_not_configured"
+    quota.assert_not_awaited()
+    assert not settings.DAILY_QUOTA_DB.exists()
+    assert client.post(route, files=files).status_code == 200
+    quota.assert_awaited_once()
+
+
+@pytest.mark.parametrize("route", [PROCESS, PROCESS + "/stream"])
+@pytest.mark.parametrize("code", ["corrupt_pdf", "page_limit_exceeded", "page_too_large"])
+def test_invalid_pdf_does_not_use_daily_quota(quota, monkeypatch, route, code):
+    client = TestClient(app)
+    good_pdf = create_synthetic_pdf(1)
+    with monkeypatch.context() as restricted:
+        invalid_pdf = good_pdf
+        if code == "corrupt_pdf":
+            invalid_pdf = b"%PDF-1.4\nThis is not a PDF document."
+        elif code == "page_limit_exceeded":
+            restricted.setattr(settings, "MAX_PAGES_PER_DOCUMENT", 1)
+            invalid_pdf = create_synthetic_pdf(2)
+        else:
+            restricted.setattr(settings, "MAX_PAGE_DIMENSION_POINTS", 800)
+        rejected = client.post(route, files={"file": ("bad.pdf", invalid_pdf, "application/pdf")})
+    assert rejected.status_code == 400
+    assert rejected.json()["code"] == code
+    quota.assert_not_awaited()
+    assert not settings.DAILY_QUOTA_DB.exists()
+    assert client.post(route, files={"file": ("good.pdf", good_pdf, "application/pdf")}).status_code == 200
+    quota.assert_awaited_once()
+
+
+@pytest.mark.parametrize("route", [PROCESS, PROCESS + "/stream"])
+def test_pdf_validation_timeout_does_not_use_daily_quota(quota, monkeypatch, route):
+    monkeypatch.setattr(settings, "DOCUMENT_TIMEOUT_SECONDS", 0)
+    files = {"file": ("test.pdf", create_synthetic_pdf(1), "application/pdf")}
+
+    response = TestClient(app).post(route, files=files)
+
+    assert response.status_code == 504
+    assert response.json()["code"] == "processing_timeout"
+    quota.assert_not_awaited()
+    assert not settings.DAILY_QUOTA_DB.exists()
 
 
 @pytest.mark.parametrize("route", [PROCESS, PROCESS + "/stream"])
