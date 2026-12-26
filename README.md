@@ -120,6 +120,9 @@ The full OpenAPI specification is exported to [openapi.json](openapi.json). Rege
 | GET | `/metrics` | Metrics in Prometheus format |
 | GET | `/api/v1/telemetry` | The same metrics, as JSON |
 
+With `METRICS_ENABLED=false`, both `/metrics` and `/api/v1/telemetry` return HTTP 404
+with the JSON error code `metrics_disabled`.
+
 Example:
 
 ```bash

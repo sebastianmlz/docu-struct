@@ -332,9 +332,10 @@ def test_preflight_failure_is_private(caplog):
     assert "private text" not in caplog.text
 
 
-def test_disabled_metrics():
+@pytest.mark.parametrize("path", ["/metrics", "/api/v1/telemetry"])
+def test_disabled_metrics(path):
     with patch("docustruct.core.config.settings.METRICS_ENABLED", False):
-        response = client.get("/metrics")
+        response = client.get(path)
     assert response.status_code == 404
     assert response.json() == {"code": "metrics_disabled", "message": "Metrics are disabled."}
 

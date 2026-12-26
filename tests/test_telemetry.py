@@ -130,7 +130,8 @@ def test_endpoint_label_is_the_route_template(monkeypatch):
     }
 
 
-def test_http_endpoint_metrics():
+def test_http_endpoint_metrics(monkeypatch):
+    monkeypatch.setattr("docustruct.core.config.settings.METRICS_ENABLED", True)
     response = client.get("/metrics")
     assert response.status_code == 200
     assert "text/plain" in response.headers["content-type"]
@@ -138,7 +139,8 @@ def test_http_endpoint_metrics():
     assert "docustruct_concurrency_active_jobs" in response.text
 
 
-def test_http_endpoint_telemetry_json():
+def test_http_endpoint_telemetry_json(monkeypatch):
+    monkeypatch.setattr("docustruct.core.config.settings.METRICS_ENABLED", True)
     response = client.get("/api/v1/telemetry")
     assert response.status_code == 200
     payload = response.json()

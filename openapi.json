@@ -417,7 +417,7 @@
             }
           },
           "404": {
-            "description": "Metrics endpoint is disabled.",
+            "description": "Returns `metrics_disabled` when `METRICS_ENABLED=false`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -454,6 +454,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TelemetryResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Returns `metrics_disabled` when `METRICS_ENABLED=false`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }

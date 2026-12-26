@@ -57,7 +57,7 @@ def test_openapi_describes_every_endpoint_and_response():
         ("/api/v1/health", "get"): {"200", "500"},
         ("/api/v1/tables/export/{format}", "post"): {"200", "413", "422", "500"},
         ("/metrics", "get"): {"200", "404", "500"},
-        ("/api/v1/telemetry", "get"): {"200", "500"},
+        ("/api/v1/telemetry", "get"): {"200", "404", "500"},
     }
 
     actual_operations = {
@@ -124,14 +124,16 @@ def test_runtime_responses_match_declared_schemas(monkeypatch):
     assert health.status_code == 200
     HealthResponse.model_validate(health.json())
 
+    monkeypatch.setattr(settings, "METRICS_ENABLED", True)
     telemetry = client.get("/api/v1/telemetry")
     assert telemetry.status_code == 200
     TelemetryResponse.model_validate(telemetry.json())
 
     monkeypatch.setattr(settings, "METRICS_ENABLED", False)
-    disabled_metrics = client.get("/metrics")
-    assert disabled_metrics.status_code == 404
-    assert ApiError.model_validate(disabled_metrics.json()).code == "metrics_disabled"
+    for path in ("/metrics", "/api/v1/telemetry"):
+        disabled_metrics = client.get(path)
+        assert disabled_metrics.status_code == 404
+        assert ApiError.model_validate(disabled_metrics.json()).code == "metrics_disabled"
 
 
 def test_stream_event_schema_validates_all_event_types():
