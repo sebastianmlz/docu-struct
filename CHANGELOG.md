@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0 - 2026-12-25
+
+- **Tables.** Each table in `data.unified_tables` now lists its `source_pages` and `joins`. Each join records
+  the two page numbers and the reason for joining.
+- **Compatibility.** Page blocks no longer include the model's self-reported `confidence`. Clients should
+  also accept the new `join_rejected` code in `data.table_warnings`.
+- **Extraction defaults.** The default model changed from `gemini-3.8-flash` to `gemini-3.5-flash-lite`.
+  It completed both synthetic runs at 150 DPI with one image per call. Sending the previous page as
+  context did not improve the scan scores. Set `OPENAI_MODEL` to override the default.
+- **Evaluation.** A synthetic PDF generator provides expected answers. The evaluation runner checks table
+  joining offline and supports resumable model runs with a call limit. After joining, all 81 cells in six
+  clean PDFs and all 39 cells in one simulated scan matched. These samples cannot predict accuracy on real
+  documents. Scores exclude signatures, captions and prose. The README shows the pipeline and results.
+
 ## 0.2.0 - 2026-12-23
 
 First tagged release. DocuStruct extracts structured JSON from PDFs of 1 to 10 pages using Gemini or OpenAI.
