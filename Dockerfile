@@ -40,6 +40,7 @@ RUN apt-get update \
 WORKDIR /app
 # Owned by root, so the user that runs the service cannot change the code.
 COPY --from=build /app /app
+RUN install -d -o app -g app -m 0700 /app/var
 
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
