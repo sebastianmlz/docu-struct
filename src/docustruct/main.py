@@ -188,6 +188,12 @@ app.include_router(web_router)
 app.include_router(api_router)
 
 
+METRICS_ERRORS: dict[int | str, dict[str, object]] = {
+    404: {"model": ApiError, "description": "Returns `metrics_disabled` when `METRICS_ENABLED=false`."},
+    500: {"model": ApiError, "description": "Internal server error."},
+}
+
+
 def _require_metrics_enabled() -> None:
     if not settings.METRICS_ENABLED:
         raise HTTPException(status_code=404, detail=ApiError(code="metrics_disabled", message="Metrics are disabled."))
@@ -207,8 +213,7 @@ def _require_metrics_enabled() -> None:
                 }
             },
         },
-        404: {"model": ApiError, "description": "Metrics endpoint is disabled."},
-        500: {"model": ApiError, "description": "Internal server error."},
+        **METRICS_ERRORS,
     },
 )
 async def prometheus_metrics():
@@ -223,7 +228,7 @@ async def prometheus_metrics():
     response_model=TelemetryResponse,
     summary="Operational summary as JSON",
     tags=["Telemetry"],
-    responses={500: {"model": ApiError, "description": "Internal server error."}},
+    responses=METRICS_ERRORS,
 )
 async def json_telemetry():
     """Return operational statistics as JSON."""
