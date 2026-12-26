@@ -1,6 +1,25 @@
 """Smoke tests for settings and environment configuration."""
 
+from importlib.util import module_from_spec, spec_from_file_location
+from shutil import copyfile
+from unittest.mock import patch
+
+from docustruct.core import config
 from docustruct.core.config import Settings
+
+
+def test_process_settings_take_precedence_over_dotenv(tmp_path, monkeypatch):
+    module_path = copyfile(config.__file__, tmp_path / "isolated_config.py")
+    (tmp_path / ".env").write_text("PDF_RENDER_DPI=100\nDAILY_DOCUMENT_LIMIT=7\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    spec = spec_from_file_location("isolated_config", module_path)
+    assert spec and spec.loader
+    module = module_from_spec(spec)
+    with patch.dict("os.environ", {"PDF_RENDER_DPI": "200"}, clear=True):
+        spec.loader.exec_module(module)
+
+    assert module.settings.PDF_RENDER_DPI == 200
+    assert module.settings.DAILY_DOCUMENT_LIMIT == 7
 
 
 def test_default_settings_loaded(monkeypatch):
