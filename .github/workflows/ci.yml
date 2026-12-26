@@ -116,7 +116,8 @@ jobs:
             org.opencontainers.image.licenses=MIT
       - name: Smoke test
         run: |
-          docker run --detach --name smoke --publish 8000:8000 --env GEMINI_API_KEY=ci-dummy "$IMAGE:$GITHUB_SHA"
+          docker run --detach --name smoke --publish 8000:8000 \
+            --env GEMINI_API_KEY=ci-dummy --env DAILY_DOCUMENT_LIMIT=1 "$IMAGE:$GITHUB_SHA"
           deadline=$((SECONDS + 30))
           until curl --silent --fail --max-time 2 http://127.0.0.1:8000/api/v1/health; do
             if ((SECONDS >= deadline)); then
@@ -126,6 +127,17 @@ jobs:
             fi
             sleep 1
           done
+          docker exec -i smoke python - <<'PY'
+          import os
+          import pwd
+
+          from docustruct.core.config import settings
+          from docustruct.core.quota import reserve_document
+
+          assert os.geteuid() != 0 and pwd.getpwuid(os.geteuid()).pw_name == "app"
+          assert settings.DAILY_DOCUMENT_LIMIT == 1
+          assert reserve_document("192.0.2.1") == 0
+          PY
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.IMAGE }}:${{ github.sha }}
