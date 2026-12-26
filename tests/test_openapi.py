@@ -124,6 +124,7 @@ def test_runtime_responses_match_declared_schemas(monkeypatch):
     assert health.status_code == 200
     HealthResponse.model_validate(health.json())
 
+    monkeypatch.setattr(settings, "METRICS_ENABLED", True)
     telemetry = client.get("/api/v1/telemetry")
     assert telemetry.status_code == 200
     TelemetryResponse.model_validate(telemetry.json())
