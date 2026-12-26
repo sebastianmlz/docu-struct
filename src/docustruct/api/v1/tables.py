@@ -17,11 +17,20 @@ MEDIA_TYPES = {
 }
 
 
+def _table_too_large() -> HTTPException:
+    return HTTPException(413, ApiError(code="table_too_large", message="Table JSON exceeds 1 MiB."))
+
+
 async def _read_table(request: Request) -> bytearray:
+    length = request.headers.get("content-length", "").strip(" \t").lstrip("0")
+    limit = str(MAX_TABLE_BYTES)
+    if length.isascii() and length.isdecimal() and (len(length), length) > (len(limit), limit):
+        raise _table_too_large()
+
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > MAX_TABLE_BYTES:
-            raise HTTPException(413, ApiError(code="table_too_large", message="Table JSON exceeds 1 MiB."))
+            raise _table_too_large()
         body.extend(chunk)
     return body
 

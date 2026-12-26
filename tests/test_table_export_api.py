@@ -82,14 +82,27 @@ def test_export_limits_streamed_body_without_content_length():
     assert ApiError.model_validate(response.json()).code == "table_too_large"
 
 
-async def test_export_stops_reading_when_body_exceeds_limit():
+@pytest.mark.parametrize("length", [str(tables.MAX_TABLE_BYTES + 1), "9" * 5000], ids=["over-limit", "long"])
+async def test_export_rejects_large_content_length_before_reading(length):
+    async def chunks():
+        pytest.fail("Read a body declared too large")
+        yield b"x"
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as session:
+        response = await session.post(f"{URL}/csv", headers={"Content-Length": length}, content=chunks())
+    assert response.status_code == 413
+    assert ApiError.model_validate(response.json()).code == "table_too_large"
+
+
+@pytest.mark.parametrize("headers", [{}, {"Content-Length": "1"}, {"Content-Length": "invalid"}])
+async def test_export_stops_reading_when_body_exceeds_limit(headers):
     async def chunks():
         yield b" " * 1024 * 1024
         yield b"x"
         pytest.fail("Read past the first oversized chunk")
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as session:
-        response = await session.post(f"{URL}/csv", content=chunks())
+        response = await session.post(f"{URL}/csv", headers=headers, content=chunks())
     assert response.status_code == 413
     assert ApiError.model_validate(response.json()).code == "table_too_large"
 
