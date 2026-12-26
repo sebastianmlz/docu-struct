@@ -9,7 +9,7 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Loads .env into os.environ, where LangChain and LangSmith read their tracing variables.
-load_dotenv(override=True)
+load_dotenv(override=False)
 
 
 class Settings(BaseSettings):
