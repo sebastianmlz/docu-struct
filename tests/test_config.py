@@ -4,6 +4,9 @@ from importlib.util import module_from_spec, spec_from_file_location
 from shutil import copyfile
 from unittest.mock import patch
 
+import pytest
+from pydantic import ValidationError
+
 from docustruct.core import config
 from docustruct.core.config import Settings
 
@@ -26,13 +29,21 @@ def test_default_settings_loaded(monkeypatch):
     monkeypatch.delenv("OPENAI_MODEL", raising=False)
     monkeypatch.delenv("PDF_RENDER_DPI", raising=False)
     monkeypatch.delenv("DAILY_DOCUMENT_LIMIT", raising=False)
+    monkeypatch.delenv("RATE_LIMIT_EXPORT_PER_MINUTE", raising=False)
     settings = Settings(_env_file=None)
     assert settings.PROJECT_NAME == "DocuStruct - Heterogeneous Document Analyzer"
     assert settings.OPENAI_MODEL == "gemini-3.5-flash-lite"
     assert settings.PDF_RENDER_DPI == 150
     assert settings.DAILY_DOCUMENT_LIMIT == 0
+    assert settings.RATE_LIMIT_EXPORT_PER_MINUTE == 10
     assert settings.MAX_UPLOAD_SIZE_MB == 25
     assert settings.max_upload_size_bytes == 25 * 1024 * 1024
+
+
+@pytest.mark.parametrize("limit", [0, 121])
+def test_invalid_export_rate_limit(limit):
+    with pytest.raises(ValidationError, match="RATE_LIMIT_EXPORT_PER_MINUTE"):
+        Settings(_env_file=None, RATE_LIMIT_EXPORT_PER_MINUTE=limit)
 
 
 def test_test_settings_fixture(test_settings: Settings):
