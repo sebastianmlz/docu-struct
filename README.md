@@ -90,6 +90,8 @@ GEMINI_API_KEY=your_key
 
 The default model is `gemini-3.5-flash-lite`. To use another one, set `OPENAI_MODEL`, which has that name even when the model is from Gemini; the provider is chosen from the model name. To use OpenAI, set `OPENAI_API_KEY` and a `gpt-...` model. With `OPENAI_BASE_URL` you can also point to an OpenAI-compatible server, such as Ollama or vLLM.
 
+When a setting is defined in both the process environment and `.env`, the process environment takes precedence.
+
 The limits (file size, pages, DPI, requests per minute, cache, etc.) can also be changed with environment variables. They are all in `src/docustruct/core/config.py`.
 
 With uv, which also installs Python 3.12 if you don't have it:
