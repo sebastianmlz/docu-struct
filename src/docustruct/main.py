@@ -1,6 +1,7 @@
 """The FastAPI application: lifespan, middleware, static files and metrics endpoints."""
 
 import logging
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -143,7 +144,9 @@ app.add_middleware(
 @app.middleware("http")
 async def add_response_headers(request: Request, call_next):
     """Attach request IDs and security headers even when request processing or telemetry fails."""
-    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    request_id = request.headers.get("X-Request-ID", "")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", request_id):
+        request_id = str(uuid.uuid4())
     set_request_id(request_id)
 
     try:
