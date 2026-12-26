@@ -362,13 +362,59 @@ async def release_after_render(render: asyncio.Task[RenderedDocument], slot: Asy
         await asyncio.gather(render, return_exceptions=True)
 
 
+_CACHE_STATUS_HEADER = {
+    "X-Cache-Status": {
+        "description": "Whether the response was served from the in-memory cache (`HIT` or `MISS`).",
+        "schema": {"type": "string", "enum": ["HIT", "MISS"]},
+    }
+}
+
+_RETRY_AFTER_HEADER = {
+    "Retry-After": {
+        "description": "Suggested wait time in seconds before retrying.",
+        "schema": {"type": "string"},
+    }
+}
+
+_PRE_STREAM_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
+    400: {"model": ApiError, "description": "Invalid upload or PDF document."},
+    413: {"model": ApiError, "description": "Uploaded file exceeds the size limit."},
+    422: {"model": ApiError, "description": "Request validation failed."},
+    429: {
+        "model": ApiError,
+        "description": "Rate limit exceeded.",
+        "headers": _RETRY_AFTER_HEADER,
+    },
+    500: {"model": ApiError, "description": "Internal server error."},
+    503: {
+        "model": ApiError,
+        "description": "Server busy.",
+        "headers": _RETRY_AFTER_HEADER,
+    },
+}
+
+
 @router.post(
     "/process",
     response_model=DocumentProcessResponse,
     status_code=status.HTTP_200_OK,
     summary="Process a PDF",
     description="Extract tables, identity documents, signatures and text from a PDF.",
-    responses={code: {"model": ApiError} for code in (400, 413, 422, 429, 500, 502, 503, 504)},
+    responses={
+        200: {
+            "model": DocumentProcessResponse,
+            "description": "Document processed completely or partially.",
+            "headers": _CACHE_STATUS_HEADER,
+        },
+        **_PRE_STREAM_ERROR_RESPONSES,
+        502: {"model": ApiError, "description": "Model extraction failed."},
+        503: {
+            "model": ApiError,
+            "description": "Server busy or model not configured.",
+            "headers": _RETRY_AFTER_HEADER,
+        },
+        504: {"model": ApiError, "description": "Document processing timed out."},
+    },
 )
 async def process_document(
     document: PreparedDocument,
@@ -437,9 +483,24 @@ async def stream_events(document: ProcessingJob | DocumentProcessResponse) -> As
     "/process/stream",
     response_class=StreamingResponse,
     summary="Process a PDF with live page progress",
+    description="Stream NDJSON progress events as pages finish, followed by a final result or error event.",
     responses={
-        200: {"content": {"application/x-ndjson": {"schema": {"type": "string"}}}},
-        **{code: {"model": ApiError} for code in (400, 413, 422, 429, 500, 503)},
+        200: {
+            "description": "Newline-delimited JSON stream of `progress`, `result`, or `error` events.",
+            "headers": {
+                **_CACHE_STATUS_HEADER,
+                "X-Accel-Buffering": {
+                    "description": "Disables reverse-proxy buffering (`no`).",
+                    "schema": {"type": "string", "enum": ["no"]},
+                },
+            },
+            "content": {
+                "application/x-ndjson": {
+                    "schema": {"$ref": "#/components/schemas/StreamEvent"},
+                }
+            },
+        },
+        **_PRE_STREAM_ERROR_RESPONSES,
     },
 )
 async def stream_document(document: PreparedDocument) -> StreamingResponse:

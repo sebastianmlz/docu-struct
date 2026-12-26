@@ -9,9 +9,11 @@ from pathlib import Path
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from fastapi.routing import iter_route_contexts
 from fastapi.staticfiles import StaticFiles
+from pydantic import TypeAdapter
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 
@@ -19,7 +21,7 @@ from docustruct.api.router import api_router
 from docustruct.core.config import settings
 from docustruct.core.logging import set_request_id, setup_logging
 from docustruct.core.telemetry import telemetry_registry
-from docustruct.schemas.api_response import ApiError
+from docustruct.schemas.api_response import ApiError, StreamEvent, TelemetryResponse
 from docustruct.web.router import web_router
 
 logger = logging.getLogger("docustruct.main")
@@ -185,6 +187,18 @@ app.include_router(api_router)
     response_class=Response,
     summary="Prometheus metrics (v0.0.4)",
     tags=["Telemetry"],
+    responses={
+        200: {
+            "description": "Operational metrics in Prometheus text exposition format.",
+            "content": {
+                "text/plain; version=0.0.4; charset=utf-8": {
+                    "schema": {"type": "string"},
+                }
+            },
+        },
+        404: {"model": ApiError, "description": "Metrics endpoint is disabled."},
+        500: {"model": ApiError, "description": "Internal server error."},
+    },
 )
 async def prometheus_metrics():
     """Export operational metrics in Prometheus format."""
@@ -198,9 +212,32 @@ async def prometheus_metrics():
 
 @app.get(
     "/api/v1/telemetry",
+    response_model=TelemetryResponse,
     summary="Operational summary as JSON",
     tags=["Telemetry"],
+    responses={500: {"model": ApiError, "description": "Internal server error."}},
 )
 async def json_telemetry():
     """Return operational statistics as JSON."""
     return telemetry_registry.to_json()
+
+
+def _custom_openapi():
+    if app.openapi_schema is not None:
+        return app.openapi_schema
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        description=app.description,
+        routes=app.routes,
+    )
+    stream_schema = TypeAdapter(StreamEvent).json_schema(ref_template="#/components/schemas/{model}")
+    components_schemas = schema.setdefault("components", {}).setdefault("schemas", {})
+    for name, definition in stream_schema.pop("$defs", {}).items():
+        components_schemas.setdefault(name, definition)
+    components_schemas["StreamEvent"] = stream_schema
+    app.openapi_schema = schema
+    return app.openapi_schema
+
+
+app.openapi = _custom_openapi  # type: ignore[method-assign]

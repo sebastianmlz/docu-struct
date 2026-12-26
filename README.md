@@ -91,6 +91,8 @@ Then open http://localhost:8000 to use the web interface (in Spanish), or http:/
 
 ## API
 
+The full OpenAPI specification is exported to [openapi.json](openapi.json). Regenerate it with `uv run poe openapi` after changing endpoints or schemas.
+
 | Method | Path | What it does |
 | --- | --- | --- |
 | POST | `/api/v1/documents/process` | Takes the PDF in the `file` field and returns the JSON |

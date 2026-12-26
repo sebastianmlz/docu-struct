@@ -4,23 +4,29 @@ from fastapi import APIRouter
 
 from docustruct.api.v1.documents import router as documents_router
 from docustruct.core.config import settings
+from docustruct.schemas.api_response import ApiError, HealthResponse
 
 api_router = APIRouter(prefix="/api/v1")
 
-# Inclusión de submódulos
 api_router.include_router(documents_router, prefix="/documents", tags=["documents"])
 
 
-@api_router.get("/health", tags=["system"], summary="Verificar Estado de Salud de la API")
-async def health_check():
-    """Retorna información de diagnóstico del microservicio y estado de dependencias."""
-    return {
-        "status": "healthy",
-        "service": settings.PROJECT_NAME,
-        "version": settings.VERSION,
-        "llm_configured": settings.is_llm_configured,
-        "provider": settings.get_provider_for_model(settings.OPENAI_MODEL),
-        "active_model": settings.OPENAI_MODEL,
-        "max_pages_limit": settings.MAX_PAGES_PER_DOCUMENT,
-        "pdf_dpi": settings.PDF_RENDER_DPI,
-    }
+@api_router.get(
+    "/health",
+    response_model=HealthResponse,
+    tags=["system"],
+    summary="Check API health",
+    responses={500: {"model": ApiError, "description": "Internal server error."}},
+)
+async def health_check() -> HealthResponse:
+    """Return service health and active configuration."""
+    return HealthResponse(
+        status="healthy",
+        service=settings.PROJECT_NAME,
+        version=settings.VERSION,
+        llm_configured=settings.is_llm_configured,
+        provider=settings.get_provider_for_model(settings.OPENAI_MODEL),
+        active_model=settings.OPENAI_MODEL,
+        max_pages_limit=settings.MAX_PAGES_PER_DOCUMENT,
+        pdf_dpi=settings.PDF_RENDER_DPI,
+    )

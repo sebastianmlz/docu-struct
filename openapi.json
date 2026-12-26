@@ -1,0 +1,1579 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "DocuStruct - Heterogeneous Document Analyzer",
+    "description": "Extract tables, identity documents, signatures and text from PDFs as JSON.",
+    "version": "0.3.0"
+  },
+  "paths": {
+    "/api/v1/documents/process": {
+      "post": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "Process a PDF",
+        "description": "Extract tables, identity documents, signatures and text from a PDF.",
+        "operationId": "process_document_api_v1_documents_process_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_process_document_api_v1_documents_process_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Document processed completely or partially.",
+            "headers": {
+              "X-Cache-Status": {
+                "description": "Whether the response was served from the in-memory cache (`HIT` or `MISS`).",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "HIT",
+                    "MISS"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentProcessResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid upload or PDF document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Uploaded file exceeds the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded.",
+            "headers": {
+              "Retry-After": {
+                "description": "Suggested wait time in seconds before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Server busy or model not configured.",
+            "headers": {
+              "Retry-After": {
+                "description": "Suggested wait time in seconds before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Model extraction failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Document processing timed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/process/stream": {
+      "post": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "Process a PDF with live page progress",
+        "description": "Stream NDJSON progress events as pages finish, followed by a final result or error event.",
+        "operationId": "stream_document_api_v1_documents_process_stream_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_stream_document_api_v1_documents_process_stream_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Newline-delimited JSON stream of `progress`, `result`, or `error` events.",
+            "headers": {
+              "X-Cache-Status": {
+                "description": "Whether the response was served from the in-memory cache (`HIT` or `MISS`).",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "HIT",
+                    "MISS"
+                  ]
+                }
+              },
+              "X-Accel-Buffering": {
+                "description": "Disables reverse-proxy buffering (`no`).",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamEvent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid upload or PDF document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Uploaded file exceeds the size limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded.",
+            "headers": {
+              "Retry-After": {
+                "description": "Suggested wait time in seconds before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Server busy.",
+            "headers": {
+              "Retry-After": {
+                "description": "Suggested wait time in seconds before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Check API health",
+        "description": "Return service health and active configuration.",
+        "operationId": "health_check_api_v1_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "tags": [
+          "Telemetry"
+        ],
+        "summary": "Prometheus metrics (v0.0.4)",
+        "description": "Export operational metrics in Prometheus format.",
+        "operationId": "prometheus_metrics_metrics_get",
+        "responses": {
+          "200": {
+            "description": "Operational metrics in Prometheus text exposition format.",
+            "content": {
+              "text/plain; version=0.0.4; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Metrics endpoint is disabled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/telemetry": {
+      "get": {
+        "tags": [
+          "Telemetry"
+        ],
+        "summary": "Operational summary as JSON",
+        "description": "Return operational statistics as JSON.",
+        "operationId": "json_telemetry_api_v1_telemetry_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ApiError": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "Stable machine-readable error code."
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "Human-readable error message in English."
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ApiError",
+        "description": "Structured API error response."
+      },
+      "BlockType": {
+        "type": "string",
+        "enum": [
+          "header_metadata",
+          "identity_credential",
+          "table",
+          "text_paragraph",
+          "stamp_signature",
+          "footer_note"
+        ],
+        "title": "BlockType",
+        "description": "The semantic category of a visual block."
+      },
+      "Body_process_document_api_v1_documents_process_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "PDF to process"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_process_document_api_v1_documents_process_post"
+      },
+      "Body_stream_document_api_v1_documents_process_stream_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "PDF to process"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_stream_document_api_v1_documents_process_stream_post"
+      },
+      "DocumentBlock": {
+        "properties": {
+          "reading_order_index": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Reading Order Index",
+            "description": "Orden secuencial de lectura visual de arriba a abajo y de izquierda a derecha (1, 2, 3...)."
+          },
+          "block_type": {
+            "$ref": "#/components/schemas/BlockType",
+            "description": "Tipo discriminador del contenido de este bloque."
+          },
+          "header_data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeaderMetadataPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "credential_data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IdentityCredentialPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "table_data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TablePayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text_data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextParagraphPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "signature_data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StampSignaturePayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "footer_data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FooterNotePayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "reading_order_index",
+          "block_type"
+        ],
+        "title": "DocumentBlock",
+        "description": "A block in page reading order with a payload for its type."
+      },
+      "DocumentExtractionResult": {
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "title": "Document Id",
+            "description": "Unique identifier of the process or hash of the file."
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename",
+            "description": "Original name of the processed PDF file."
+          },
+          "total_pages": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Total Pages",
+            "description": "Number of successfully extracted pages."
+          },
+          "failed_pages": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Failed Pages",
+            "description": "Original page numbers that failed extraction."
+          },
+          "global_metadata": {
+            "$ref": "#/components/schemas/HeaderMetadataPayload",
+            "description": "Metadata of the whole document."
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/PageExtraction"
+            },
+            "type": "array",
+            "title": "Pages",
+            "description": "Extraction of each page."
+          },
+          "unified_tables": {
+            "items": {
+              "$ref": "#/components/schemas/UnifiedTable"
+            },
+            "type": "array",
+            "title": "Unified Tables",
+            "description": "Complete tables, after joining the split ones."
+          },
+          "table_warnings": {
+            "items": {
+              "$ref": "#/components/schemas/TableWarning"
+            },
+            "type": "array",
+            "title": "Table Warnings",
+            "description": "Problems found while joining the tables."
+          },
+          "extracted_credentials": {
+            "items": {
+              "$ref": "#/components/schemas/IdentityCredentialPayload"
+            },
+            "type": "array",
+            "title": "Extracted Credentials",
+            "description": "All the identity credentials found in the document."
+          },
+          "extracted_signatures": {
+            "items": {
+              "$ref": "#/components/schemas/StampSignaturePayload"
+            },
+            "type": "array",
+            "title": "Extracted Signatures",
+            "description": "All the signatures and stamps."
+          },
+          "has_censored_content": {
+            "type": "boolean",
+            "title": "Has Censored Content",
+            "description": "True if a page contains or reports censored or crossed out data.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "filename",
+          "total_pages"
+        ],
+        "title": "DocumentExtractionResult",
+        "description": "Final result for the whole document (1 to 10 pages)."
+      },
+      "DocumentProcessResponse": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/ProcessingStatus"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentExtractionResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "type": "array",
+            "title": "Errors"
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProcessingMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "message"
+        ],
+        "title": "DocumentProcessResponse",
+        "description": "Document processing result."
+      },
+      "FooterNotePayload": {
+        "properties": {
+          "content": {
+            "type": "string",
+            "title": "Content",
+            "description": "Contenido de la nota al pie."
+          },
+          "page_number_indicator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number Indicator",
+            "description": "Numeración detectada (e.g. 'Página 2 de 8')."
+          }
+        },
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "title": "FooterNotePayload",
+        "description": "Footnotes, page numbers or legal notices."
+      },
+      "HeaderMetadataPayload": {
+        "properties": {
+          "document_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Title",
+            "description": "Título oficial o asunto del documento."
+          },
+          "document_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Date",
+            "description": "Fecha consignada en el documento (formato original o ISO)."
+          },
+          "folio_or_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folio Or Id",
+            "description": "Número de folio, expediente, referencia o identificador único."
+          },
+          "issuing_entity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuing Entity",
+            "description": "Organización, ministerio, juzgado o empresa emisora."
+          },
+          "additional_metadata": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Additional Metadata",
+            "description": "Pares clave-valor adicionales detectados en el encabezado."
+          }
+        },
+        "type": "object",
+        "title": "HeaderMetadataPayload",
+        "description": "Document headers, reference numbers, letterheads and metadata."
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "healthy",
+            "title": "Status"
+          },
+          "service": {
+            "type": "string",
+            "title": "Service"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "llm_configured": {
+            "type": "boolean",
+            "title": "Llm Configured"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "active_model": {
+            "type": "string",
+            "title": "Active Model"
+          },
+          "max_pages_limit": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Max Pages Limit"
+          },
+          "pdf_dpi": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Pdf Dpi"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "service",
+          "version",
+          "llm_configured",
+          "provider",
+          "active_model",
+          "max_pages_limit",
+          "pdf_dpi"
+        ],
+        "title": "HealthResponse",
+        "description": "Service health and active configuration summary."
+      },
+      "IdentityCredentialPayload": {
+        "properties": {
+          "full_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Name",
+            "description": "Nombre completo de la persona acreditada."
+          },
+          "id_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id Number",
+            "description": "Número de RUN, DNI, Cédula o Pasaporte."
+          },
+          "credential_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Type",
+            "description": "Tipo de credencial (e.g., 'Cédula de Identidad', 'Licencia', 'Credencial')."
+          },
+          "nationality": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nationality",
+            "description": "Nacionalidad consignada."
+          },
+          "issue_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue Date",
+            "description": "Fecha de emisión del carnet."
+          },
+          "expiry_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Date",
+            "description": "Fecha de vencimiento."
+          },
+          "is_censored": {
+            "type": "boolean",
+            "title": "Is Censored",
+            "description": "Verdadero si el documento presenta tachaduras o partes tapadas.",
+            "default": false
+          },
+          "raw_ocr_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Ocr Text",
+            "description": "Texto íntegro detectado en la credencial."
+          }
+        },
+        "type": "object",
+        "title": "IdentityCredentialPayload",
+        "description": "An identity document shown on the page."
+      },
+      "PageExtraction": {
+        "properties": {
+          "page_number": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Number",
+            "description": "Número ordinal de la página procesada dentro del documento PDF."
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentBlock"
+            },
+            "type": "array",
+            "title": "Blocks",
+            "description": "Lista de bloques visuales ordenados estrictamente por reading_order_index."
+          },
+          "page_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Summary",
+            "description": "Síntesis concisa del contenido y propósito de esta página."
+          },
+          "visual_anomalies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Visual Anomalies",
+            "description": "Lista de anomalías visuales detectadas (e.g. 'Tachadura con plumón en tabla 1', 'Baja resolución')."
+          }
+        },
+        "type": "object",
+        "required": [
+          "page_number"
+        ],
+        "title": "PageExtraction",
+        "description": "Structured extraction of one page."
+      },
+      "ProcessingMetrics": {
+        "properties": {
+          "total_pages_processed": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Pages Processed",
+            "description": "Number of pages rasterized and extracted."
+          },
+          "duration_seconds": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Duration Seconds",
+            "description": "Total processing time in seconds."
+          },
+          "llm_model_used": {
+            "type": "string",
+            "title": "Llm Model Used",
+            "description": "Multimodal model identifier used for extraction (for example, 'gpt-4o')."
+          },
+          "timestamp": {
+            "type": "string",
+            "title": "Timestamp",
+            "description": "UTC timestamp when processing finished."
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_pages_processed",
+          "duration_seconds",
+          "llm_model_used"
+        ],
+        "title": "ProcessingMetrics",
+        "description": "Processing metrics."
+      },
+      "ProcessingStatus": {
+        "type": "string",
+        "enum": [
+          "success",
+          "partial_success",
+          "failed"
+        ],
+        "title": "ProcessingStatus",
+        "description": "Document processing outcome."
+      },
+      "StampSignaturePayload": {
+        "properties": {
+          "signer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signer Name",
+            "description": "Nombre de la persona que firma (si es legible)."
+          },
+          "signer_role_or_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signer Role Or Title",
+            "description": "Cargo, profesión o función del firmante (e.g. 'Notario Público', 'Gerente')."
+          },
+          "has_physical_signature": {
+            "type": "boolean",
+            "title": "Has Physical Signature",
+            "description": "True si se observa trazo manuscrito de firma.",
+            "default": false
+          },
+          "has_stamp_or_seal": {
+            "type": "boolean",
+            "title": "Has Stamp Or Seal",
+            "description": "True si existe un sello de tinta o relieve visible.",
+            "default": false
+          },
+          "stamp_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stamp Text",
+            "description": "Texto transcrito del sello o timbre institucional."
+          },
+          "is_digital_certificate": {
+            "type": "boolean",
+            "title": "Is Digital Certificate",
+            "description": "True si corresponde a un pie de firma electrónica avanzada / QR.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "StampSignaturePayload",
+        "description": "Handwritten signatures, digital signatures and stamps."
+      },
+      "TableJoin": {
+        "properties": {
+          "from_page": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "From Page"
+          },
+          "to_page": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "To Page"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/TableJoinReason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "from_page",
+          "to_page",
+          "reason"
+        ],
+        "title": "TableJoin"
+      },
+      "TableJoinReason": {
+        "type": "string",
+        "enum": [
+          "matching_headers",
+          "continuation_by_position",
+          "horizontal_equal_row_count"
+        ],
+        "title": "TableJoinReason"
+      },
+      "TablePayload": {
+        "properties": {
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption",
+            "description": "Título o descripción inmediata de la tabla."
+          },
+          "headers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Headers",
+            "description": "Lista de nombres de las columnas. Si no hay encabezados, usar nombres inferidos Col_1, Col_2."
+          },
+          "rows": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Rows",
+            "description": "Matriz de filas y celdas. Valores censurados/tachados deben reportarse explícitamente como '[DATO_CENSURADO]' o null, asegurando no alterar la cantidad de columnas."
+          },
+          "split_metadata": {
+            "$ref": "#/components/schemas/TableSplitMetadata",
+            "description": "Metadatos de continuidad para reconstruir tablas multi-página."
+          }
+        },
+        "type": "object",
+        "required": [
+          "split_metadata"
+        ],
+        "title": "TablePayload",
+        "description": "Extracted table with cell alignment and redactions."
+      },
+      "TableSplitMetadata": {
+        "properties": {
+          "table_id": {
+            "type": "string",
+            "title": "Table Id",
+            "description": "Identificador único de la tabla dentro del documento (e.g. 'table_1')."
+          },
+          "is_continuation": {
+            "type": "boolean",
+            "title": "Is Continuation",
+            "description": "True si esta tabla es la continuación de una tabla de una página o bloque previo.",
+            "default": false
+          },
+          "continuation_of_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Continuation Of Id",
+            "description": "table_id de la tabla matriz de la que continúa (si is_continuation es True)."
+          },
+          "split_type": {
+            "$ref": "#/components/schemas/TableSplitType",
+            "description": "Tipo de partición (vertical para filas continuadas, horizontal para columnas partidas).",
+            "default": "none"
+          },
+          "has_subsequent_continuation": {
+            "type": "boolean",
+            "title": "Has Subsequent Continuation",
+            "description": "True si el contenido de esta tabla se corta al final y continúa en la siguiente página.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "table_id"
+        ],
+        "title": "TableSplitMetadata",
+        "description": "Details used to join split tables."
+      },
+      "TableSplitType": {
+        "type": "string",
+        "enum": [
+          "none",
+          "vertical_continuation",
+          "horizontal_continuation"
+        ],
+        "title": "TableSplitType",
+        "description": "How a table continues another table."
+      },
+      "TableWarning": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/TableWarningCode"
+          },
+          "table_id": {
+            "type": "string",
+            "title": "Table Id",
+            "description": "table_id of the table in unified_tables."
+          },
+          "rows": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Rows",
+            "description": "Positions of the affected rows in that table, from 0. Empty when it is about the whole table."
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "table_id",
+          "rows"
+        ],
+        "title": "TableWarning",
+        "description": "A problem found while joining the tables."
+      },
+      "TableWarningCode": {
+        "type": "string",
+        "enum": [
+          "extra_cells",
+          "join_rejected",
+          "uneven_halves",
+          "different_repeated_column"
+        ],
+        "title": "TableWarningCode",
+        "description": "Why a table of the result needs a review."
+      },
+      "TelemetryCacheSummary": {
+        "properties": {
+          "hits": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Hits"
+          },
+          "misses": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Misses"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hits",
+          "misses"
+        ],
+        "title": "TelemetryCacheSummary",
+        "description": "In-memory document cache counters."
+      },
+      "TelemetryLatencySummary": {
+        "properties": {
+          "total_requests": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Requests"
+          },
+          "avg_duration_seconds": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Avg Duration Seconds"
+          },
+          "total_duration_seconds": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Total Duration Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_requests",
+          "avg_duration_seconds",
+          "total_duration_seconds"
+        ],
+        "title": "TelemetryLatencySummary",
+        "description": "Aggregated HTTP request latency statistics."
+      },
+      "TelemetryRequestCount": {
+        "properties": {
+          "method": {
+            "type": "string",
+            "title": "Method"
+          },
+          "endpoint": {
+            "type": "string",
+            "title": "Endpoint"
+          },
+          "status": {
+            "type": "integer",
+            "title": "Status"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "method",
+          "endpoint",
+          "status",
+          "count"
+        ],
+        "title": "TelemetryRequestCount",
+        "description": "Request count grouped by HTTP method, route template, and status code."
+      },
+      "TelemetryResponse": {
+        "properties": {
+          "uptime_seconds": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Uptime Seconds"
+          },
+          "active_concurrency_jobs": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Active Concurrency Jobs"
+          },
+          "total_documents_processed": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Documents Processed"
+          },
+          "total_pages_rasterized": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Pages Rasterized"
+          },
+          "cache": {
+            "$ref": "#/components/schemas/TelemetryCacheSummary"
+          },
+          "security_rejections": {
+            "$ref": "#/components/schemas/TelemetrySecurityRejections"
+          },
+          "model_retries": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Model Retries"
+          },
+          "latency_summary": {
+            "$ref": "#/components/schemas/TelemetryLatencySummary"
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/TelemetryRequestCount"
+            },
+            "type": "array",
+            "title": "Requests"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uptime_seconds",
+          "active_concurrency_jobs",
+          "total_documents_processed",
+          "total_pages_rasterized",
+          "cache",
+          "security_rejections",
+          "model_retries",
+          "latency_summary",
+          "requests"
+        ],
+        "title": "TelemetryResponse",
+        "description": "Operational telemetry summary returned as JSON."
+      },
+      "TelemetrySecurityRejections": {
+        "properties": {
+          "ratelimit_429": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Ratelimit 429"
+          },
+          "concurrency_503": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Concurrency 503"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ratelimit_429",
+          "concurrency_503"
+        ],
+        "title": "TelemetrySecurityRejections",
+        "description": "Rate limit and concurrency rejection counters."
+      },
+      "TextParagraphPayload": {
+        "properties": {
+          "heading": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading",
+            "description": "Subtítulo o rótulo del párrafo si existe (e.g. 'PRIMERO:', 'Art. 4')."
+          },
+          "content": {
+            "type": "string",
+            "title": "Content",
+            "description": "Texto completo del párrafo en su orden de lectura original."
+          },
+          "contains_censored_content": {
+            "type": "boolean",
+            "title": "Contains Censored Content",
+            "description": "True si alguna palabra o segmento está tachado con marcador o papel.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "title": "TextParagraphPayload",
+        "description": "Narrative text, clauses or paragraphs."
+      },
+      "UnifiedTable": {
+        "properties": {
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption",
+            "description": "Título o descripción inmediata de la tabla."
+          },
+          "headers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Headers",
+            "description": "Lista de nombres de las columnas. Si no hay encabezados, usar nombres inferidos Col_1, Col_2."
+          },
+          "rows": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Rows",
+            "description": "Matriz de filas y celdas. Valores censurados/tachados deben reportarse explícitamente como '[DATO_CENSURADO]' o null, asegurando no alterar la cantidad de columnas."
+          },
+          "split_metadata": {
+            "$ref": "#/components/schemas/TableSplitMetadata",
+            "description": "Metadatos de continuidad para reconstruir tablas multi-página."
+          },
+          "source_pages": {
+            "items": {
+              "type": "integer",
+              "exclusiveMinimum": 0.0
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Source Pages"
+          },
+          "joins": {
+            "items": {
+              "$ref": "#/components/schemas/TableJoin"
+            },
+            "type": "array",
+            "title": "Joins"
+          }
+        },
+        "type": "object",
+        "required": [
+          "split_metadata",
+          "source_pages"
+        ],
+        "title": "UnifiedTable",
+        "description": "A result table with its source pages and joins in reading order."
+      },
+      "StreamErrorEvent": {
+        "description": "Final stream event emitted when processing fails after streaming starts.",
+        "properties": {
+          "type": {
+            "const": "error",
+            "title": "Type",
+            "type": "string"
+          },
+          "error": {
+            "$ref": "#/components/schemas/ApiError"
+          }
+        },
+        "required": [
+          "type",
+          "error"
+        ],
+        "title": "StreamErrorEvent",
+        "type": "object"
+      },
+      "StreamProgressEvent": {
+        "description": "Progress update emitted while document pages are extracted.",
+        "properties": {
+          "type": {
+            "const": "progress",
+            "title": "Type",
+            "type": "string"
+          },
+          "completed_pages": {
+            "description": "Number of pages that have finished processing.",
+            "minimum": 0,
+            "title": "Completed Pages",
+            "type": "integer"
+          },
+          "total_pages": {
+            "description": "Total number of pages in the document.",
+            "minimum": 0,
+            "title": "Total Pages",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "type",
+          "completed_pages",
+          "total_pages"
+        ],
+        "title": "StreamProgressEvent",
+        "type": "object"
+      },
+      "StreamResultEvent": {
+        "description": "Final stream event carrying the completed document response.",
+        "properties": {
+          "type": {
+            "const": "result",
+            "title": "Type",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/DocumentProcessResponse"
+          }
+        },
+        "required": [
+          "type",
+          "result"
+        ],
+        "title": "StreamResultEvent",
+        "type": "object"
+      },
+      "StreamEvent": {
+        "discriminator": {
+          "mapping": {
+            "error": "#/components/schemas/StreamErrorEvent",
+            "progress": "#/components/schemas/StreamProgressEvent",
+            "result": "#/components/schemas/StreamResultEvent"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/StreamProgressEvent"
+          },
+          {
+            "$ref": "#/components/schemas/StreamResultEvent"
+          },
+          {
+            "$ref": "#/components/schemas/StreamErrorEvent"
+          }
+        ]
+      }
+    }
+  }
+}
