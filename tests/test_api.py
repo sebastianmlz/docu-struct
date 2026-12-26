@@ -13,7 +13,7 @@ from pydantic import SecretStr
 
 from docustruct import main
 from docustruct.core.config import settings
-from docustruct.core.logging import get_request_id
+from docustruct.core.logging import get_request_id, request_id_ctx
 from docustruct.core.security import ServerCapacityExceededError
 from docustruct.main import app
 from docustruct.schemas.document import (
@@ -82,6 +82,28 @@ async def test_missing_or_invalid_request_id(request_id, observed_request_ids):
             assert observed_request_ids.pop() == generated
             ids.add(generated)
     assert len(ids) == 2
+
+
+@pytest.mark.parametrize("status", [200, 500])
+@pytest.mark.asyncio
+async def test_request_id_restores_previous_context(status):
+    observed = []
+
+    def record_request(**kwargs):
+        observed.append(get_request_id())
+        if status == 500:
+            raise RuntimeError
+
+    token = request_id_ctx.set("previous")
+    try:
+        with patch.object(main.telemetry_registry, "record_request", side_effect=record_request):
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+                response = await http.get("/api/v1/health", headers={"X-Request-ID": "current"})
+        assert response.status_code == status
+        assert observed == ["current"]
+        assert get_request_id() == "previous"
+    finally:
+        request_id_ctx.reset(token)
 
 
 def test_web_home_endpoint():
