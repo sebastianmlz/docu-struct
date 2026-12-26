@@ -115,6 +115,7 @@ The full OpenAPI specification is exported to [openapi.json](openapi.json). Rege
 | --- | --- | --- |
 | POST | `/api/v1/documents/process` | Takes the PDF in the `file` field and returns the JSON |
 | POST | `/api/v1/documents/process/stream` | Streams page progress and the result as NDJSON |
+| POST | `/api/v1/tables/export/{format}` | Downloads one table as `csv` or `xlsx` |
 | GET | `/api/v1/health` | Service status and configured model |
 | GET | `/metrics` | Metrics in Prometheus format |
 | GET | `/api/v1/telemetry` | The same metrics, as JSON |
@@ -135,6 +136,19 @@ Inside `data`, the response has:
 - `pages`: the blocks of each page, in reading order.
 
 Next to `data`, `metrics` says how many pages were processed, how long it took and which model was used.
+
+### Download a table
+
+Send one object from `data.unified_tables` as JSON (up to 1 MiB). Export runs in memory without
+calling the model or using the daily document quota. This example uses a synthetic table.
+
+```bash
+curl --fail --output table.xlsx http://localhost:8000/api/v1/tables/export/xlsx \
+  --json '{"headers":["Item","Count"],"rows":[["Pens","12"]],"split_metadata":{"table_id":"table_1"}}'
+```
+
+For CSV, change both occurrences of `xlsx` to `csv`. Excel files store all cells as text.
+CSV adds a leading apostrophe to values that could be read as formulas.
 
 ### Live progress
 
@@ -166,8 +180,8 @@ Use the stable `code` for program logic. The English `message` may change.
 | 400 | `invalid_file_type`, `upload_read_failed`, `empty_file`, `invalid_pdf_signature`, `corrupt_pdf`, `empty_pdf`, `page_limit_exceeded`, `page_too_large`, `cors_denied` |
 | 404 | `not_found`, `metrics_disabled` |
 | 405 | `method_not_allowed` |
-| 413 | `file_too_large` |
-| 422 | `validation_error` |
+| 413 | `file_too_large`, `table_too_large` |
+| 422 | `validation_error`, `excel_limit_exceeded` |
 | 429 | `rate_limit_exceeded`, `daily_limit_exceeded` |
 | 500 | `internal_error` |
 | 502 | `extraction_failed` |

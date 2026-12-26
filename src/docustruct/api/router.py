@@ -3,12 +3,14 @@
 from fastapi import APIRouter
 
 from docustruct.api.v1.documents import router as documents_router
+from docustruct.api.v1.tables import router as tables_router
 from docustruct.core.config import settings
 from docustruct.schemas.api_response import ApiError, HealthResponse
 
 api_router = APIRouter(prefix="/api/v1")
 
 api_router.include_router(documents_router, prefix="/documents", tags=["documents"])
+api_router.include_router(tables_router, prefix="/tables", tags=["tables"])
 
 
 @api_router.get(
