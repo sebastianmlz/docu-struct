@@ -1,6 +1,7 @@
 """Shared daily document counters for a single host."""
 
 import hashlib
+import hmac
 import sqlite3
 from contextlib import closing, suppress
 from datetime import UTC, datetime, timedelta
@@ -49,7 +50,9 @@ def reserve_document(client_ip: str) -> int:
             db.execute("BEGIN IMMEDIATE")
             now = datetime.now(UTC)
             day = now.date().isoformat()
-            visitor = hashlib.sha256(f"{day}:{client_ip}".encode()).digest()
+            message = f"{day}:{client_ip}".encode()
+            secret = settings.QUOTA_HASH_SECRET.get_secret_value().encode()
+            visitor = hmac.digest(secret, message, "sha256") if secret else hashlib.sha256(message).digest()
             db.execute("DELETE FROM usage WHERE day < ?", (day,))
             result = db.execute(
                 """

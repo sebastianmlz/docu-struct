@@ -1,5 +1,7 @@
 """Daily document limits across clients, routes and workers."""
 
+import hashlib
+import hmac
 import sqlite3
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from contextlib import closing
@@ -47,6 +49,29 @@ def test_shared_daily_limit(quota, first, second):
     assert TestClient(app).post(second, files=files, headers=headers).status_code == 200
     assert quota.await_count == 2
     assert b"192.0.2." not in settings.DAILY_QUOTA_DB.read_bytes()
+
+
+@pytest.mark.parametrize("secret", [None, "", "synthetic-key"])
+def test_daily_visitor_digest(quota, monkeypatch, secret):
+    if secret is None:
+        monkeypatch.delenv("QUOTA_HASH_SECRET", raising=False)
+    else:
+        monkeypatch.setenv("QUOTA_HASH_SECRET", secret)
+    loaded = Settings(_env_file=None)
+    assert loaded.QUOTA_HASH_SECRET.get_secret_value() == (secret or "")
+    if secret:
+        assert secret not in repr(loaded)
+        assert secret not in loaded.model_dump_json()
+    monkeypatch.setattr(settings, "QUOTA_HASH_SECRET", loaded.QUOTA_HASH_SECRET)
+    with patch("docustruct.core.quota.datetime") as clock:
+        clock.now.return_value = datetime(2026, 1, 1, tzinfo=UTC)
+        assert reserve_document("2001:0DB8:0:0:0:0:0:1") == 0
+        assert reserve_document("2001:db8::1") == 86400
+
+    message = b"2026-01-01:2001:db8::1"
+    expected = hmac.digest(secret.encode(), message, "sha256") if secret else hashlib.sha256(message).digest()
+    with closing(sqlite3.connect(settings.DAILY_QUOTA_DB)) as db:
+        assert db.execute("SELECT visitor FROM usage").fetchall() == [(expected,)]
 
 
 def test_equivalent_ipv6_addresses_share_quota(quota):

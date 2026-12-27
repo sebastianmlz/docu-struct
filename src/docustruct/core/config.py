@@ -106,6 +106,7 @@ class Settings(BaseSettings):
     # Security and resource limits
     DAILY_DOCUMENT_LIMIT: int = Field(default=0, ge=0, le=2**63 - 1)
     DAILY_QUOTA_DB: Path = Path("var/quota.sqlite3")
+    QUOTA_HASH_SECRET: SecretStr = SecretStr("")
     MAX_CONCURRENT_JOBS: int = Field(
         default=3,
         ge=1,
