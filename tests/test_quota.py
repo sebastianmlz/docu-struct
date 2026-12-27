@@ -1,8 +1,13 @@
 """Daily document limits across clients, routes and workers."""
 
+import hashlib
+import hmac
+import sqlite3
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from contextlib import closing
 from datetime import UTC, datetime
 from multiprocessing import get_context
+from threading import Barrier
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -44,6 +49,29 @@ def test_shared_daily_limit(quota, first, second):
     assert TestClient(app).post(second, files=files, headers=headers).status_code == 200
     assert quota.await_count == 2
     assert b"192.0.2." not in settings.DAILY_QUOTA_DB.read_bytes()
+
+
+@pytest.mark.parametrize("secret", [None, "", "synthetic-key"])
+def test_daily_visitor_digest(quota, monkeypatch, secret):
+    if secret is None:
+        monkeypatch.delenv("QUOTA_HASH_SECRET", raising=False)
+    else:
+        monkeypatch.setenv("QUOTA_HASH_SECRET", secret)
+    loaded = Settings(_env_file=None)
+    assert loaded.QUOTA_HASH_SECRET.get_secret_value() == (secret or "")
+    if secret:
+        assert secret not in repr(loaded)
+        assert secret not in loaded.model_dump_json()
+    monkeypatch.setattr(settings, "QUOTA_HASH_SECRET", loaded.QUOTA_HASH_SECRET)
+    with patch("docustruct.core.quota.datetime") as clock:
+        clock.now.return_value = datetime(2026, 1, 1, tzinfo=UTC)
+        assert reserve_document("2001:0DB8:0:0:0:0:0:1") == 0
+        assert reserve_document("2001:db8::1") == 86400
+
+    message = b"2026-01-01:2001:db8::1"
+    expected = hmac.digest(secret.encode(), message, "sha256") if secret else hashlib.sha256(message).digest()
+    with closing(sqlite3.connect(settings.DAILY_QUOTA_DB)) as db:
+        assert db.execute("SELECT visitor FROM usage").fetchall() == [(expected,)]
 
 
 def test_equivalent_ipv6_addresses_share_quota(quota):
@@ -95,6 +123,50 @@ def test_quota_survives_worker_restart(tmp_path):
     for expected in (0, 86400):
         with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as worker:
             assert worker.submit(_reserve_in_worker, tmp_path / "quota.sqlite3").result() == expected
+
+
+def test_concurrent_cold_start(quota, monkeypatch):
+    monkeypatch.setattr(settings, "DAILY_DOCUMENT_LIMIT", 5)
+    start = Barrier(12)
+    traces: list[list[str]] = []
+    connect = sqlite3.connect
+
+    def traced_connect(*args, **kwargs):
+        db = connect(*args, **kwargs)
+        statements: list[str] = []
+        traces.append(statements)
+        db.set_trace_callback(statements.append)
+        return db
+
+    def reserve(_):
+        start.wait(timeout=10)
+        return reserve_document("192.0.2.1")
+
+    monkeypatch.setattr(sqlite3, "connect", traced_connect)
+    with ThreadPoolExecutor(max_workers=12) as workers:
+        results = list(workers.map(reserve, range(12)))
+    assert results.count(0) == 5
+    assert all(0 <= result <= 86400 for result in results)
+    assert len(traces) == 12
+    assert sum(sql.startswith("CREATE TABLE") for trace in traces for sql in trace) == 1
+    assert all(any("busy_timeout" in sql for sql in trace) for trace in traces)
+    with closing(connect(settings.DAILY_QUOTA_DB)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_reinitialize_quota_database_at_same_path(quota, replace):
+    path = settings.DAILY_QUOTA_DB
+    assert reserve_document("192.0.2.1") == 0
+    path.unlink()
+    if replace:
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE other (id INTEGER)")
+
+    assert reserve_document("192.0.2.1") == 0
+    assert reserve_document("192.0.2.1") > 0
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
 
 
 def test_atomic_reservations_and_midnight_reset(quota):

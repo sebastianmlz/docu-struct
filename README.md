@@ -223,8 +223,12 @@ Set `DAILY_QUOTA_DB` (default `var/quota.sqlite3`) to a file in a writable, pers
 shared by all workers on one host. Separate databases enforce separate limits. Behind a proxy, configure
 `CLIENT_IP_HEADER` as described above only if the proxy controls that header and clients cannot bypass it.
 
-SQLite stores the UTC date, a SHA-256 hash of the date and client IP, and the attempt count.
-The hash can still identify an IP by comparison. The next successful quota check removes rows from earlier days.
+SQLite stores the UTC date, a digest of the date and normalized client IP, and the attempt count.
+With `QUOTA_HASH_SECRET` unset or empty, the digest uses SHA-256. Anyone with the database can compare
+guessed IP addresses against these hashes. Set `QUOTA_HASH_SECRET` to a strong random secret to use
+HMAC-SHA256. Keep the secret separate from the database and use the same value on all workers.
+Adding, rotating or removing the secret changes the digest and can reset the current day's counters.
+Make changes at midnight UTC. The next successful quota check removes rows from earlier days.
 If the database is unavailable, the service rejects new processing attempts with `quota_unavailable`.
 
 ## Tests and CI
