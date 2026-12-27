@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from docustruct.core.cache import document_cache
 from docustruct.core.config import Settings, settings
@@ -188,12 +188,31 @@ def test_disabled_quota_creates_no_database(quota, monkeypatch):
     assert not settings.DAILY_QUOTA_DB.exists()
 
 
-def test_cache_hit_remains_available_after_daily_limit(quota, monkeypatch):
+@pytest.mark.parametrize("route", [PROCESS, PROCESS + "/stream"])
+def test_missing_credentials_leave_quota_unused(quota, monkeypatch, route):
+    files = {"file": ("test.pdf", create_synthetic_pdf(1), "application/pdf")}
+    client = TestClient(app)
+    with monkeypatch.context() as missing:
+        for key in ("OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+            missing.setattr(settings, key, SecretStr(""))
+        response = client.post(route, files=files)
+    assert response.status_code == 503
+    assert response.json()["code"] == "model_not_configured"
+    quota.assert_not_awaited()
+    assert not settings.DAILY_QUOTA_DB.exists()
+    assert client.post(route, files=files).status_code == 200
+    quota.assert_awaited_once()
+
+
+@pytest.mark.parametrize("route", [PROCESS, PROCESS + "/stream"])
+def test_cache_hit_remains_available_after_daily_limit(quota, monkeypatch, route):
     monkeypatch.setattr(document_cache, "enabled", True)
     files = {"file": ("test.pdf", create_synthetic_pdf(1), "application/pdf")}
     client = TestClient(app)
     assert client.post(PROCESS, files=files).status_code == 200
-    cached = client.post(PROCESS, files=files)
+    for key in ("OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        monkeypatch.setattr(settings, key, SecretStr(""))
+    cached = client.post(route, files=files)
     assert cached.status_code == 200
     assert cached.headers["X-Cache-Status"] == "HIT"
     quota.assert_awaited_once()

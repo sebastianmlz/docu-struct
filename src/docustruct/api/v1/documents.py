@@ -199,6 +199,12 @@ async def prepare_document(
     telemetry_registry.record_cache_miss()
     response.headers["X-Cache-Status"] = "MISS"
 
+    if not settings.is_llm_configured:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=ApiError(code="model_not_configured", message="The model is not configured."),
+        )
+
     try:
         async with AsyncExitStack() as slot:
             await slot.enter_async_context(concurrency_guard.acquire_slot())
@@ -411,7 +417,7 @@ _PRE_STREAM_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
     500: {"model": ApiError, "description": "Internal server error."},
     503: {
         "model": ApiError,
-        "description": "Server busy or daily quota storage unavailable.",
+        "description": "Server busy, daily quota storage unavailable, or model not configured.",
         "headers": _RETRY_AFTER_HEADER,
     },
 }
@@ -431,11 +437,6 @@ _PRE_STREAM_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
         },
         **_PRE_STREAM_ERROR_RESPONSES,
         502: {"model": ApiError, "description": "Model extraction failed."},
-        503: {
-            "model": ApiError,
-            "description": "Server busy, daily quota storage unavailable, or model not configured.",
-            "headers": _RETRY_AFTER_HEADER,
-        },
         504: {"model": ApiError, "description": "Document processing timed out."},
     },
 )
