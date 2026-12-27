@@ -1,19 +1,49 @@
 """Smoke tests for settings and environment configuration."""
 
+from importlib.util import module_from_spec, spec_from_file_location
+from shutil import copyfile
+from unittest.mock import patch
+
+import pytest
+from pydantic import ValidationError
+
+from docustruct.core import config
 from docustruct.core.config import Settings
+
+
+def test_process_settings_take_precedence_over_dotenv(tmp_path, monkeypatch):
+    module_path = copyfile(config.__file__, tmp_path / "isolated_config.py")
+    (tmp_path / ".env").write_text("PDF_RENDER_DPI=100\nDAILY_DOCUMENT_LIMIT=7\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    spec = spec_from_file_location("isolated_config", module_path)
+    assert spec and spec.loader
+    module = module_from_spec(spec)
+    with patch.dict("os.environ", {"PDF_RENDER_DPI": "200"}, clear=True):
+        spec.loader.exec_module(module)
+
+    assert module.settings.PDF_RENDER_DPI == 200
+    assert module.settings.DAILY_DOCUMENT_LIMIT == 7
 
 
 def test_default_settings_loaded(monkeypatch):
     monkeypatch.delenv("OPENAI_MODEL", raising=False)
     monkeypatch.delenv("PDF_RENDER_DPI", raising=False)
     monkeypatch.delenv("DAILY_DOCUMENT_LIMIT", raising=False)
+    monkeypatch.delenv("RATE_LIMIT_EXPORT_PER_MINUTE", raising=False)
     settings = Settings(_env_file=None)
     assert settings.PROJECT_NAME == "DocuStruct - Heterogeneous Document Analyzer"
     assert settings.OPENAI_MODEL == "gemini-3.5-flash-lite"
     assert settings.PDF_RENDER_DPI == 150
     assert settings.DAILY_DOCUMENT_LIMIT == 0
+    assert settings.RATE_LIMIT_EXPORT_PER_MINUTE == 10
     assert settings.MAX_UPLOAD_SIZE_MB == 25
     assert settings.max_upload_size_bytes == 25 * 1024 * 1024
+
+
+@pytest.mark.parametrize("limit", [0, 121])
+def test_invalid_export_rate_limit(limit):
+    with pytest.raises(ValidationError, match="RATE_LIMIT_EXPORT_PER_MINUTE"):
+        Settings(_env_file=None, RATE_LIMIT_EXPORT_PER_MINUTE=limit)
 
 
 def test_test_settings_fixture(test_settings: Settings):

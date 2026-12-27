@@ -9,7 +9,7 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Loads .env into os.environ, where LangChain and LangSmith read their tracing variables.
-load_dotenv(override=True)
+load_dotenv(override=False)
 
 
 class Settings(BaseSettings):
@@ -117,6 +117,12 @@ class Settings(BaseSettings):
         ge=1,
         le=120,
         description="Requests to process a document allowed per client IP in any 60 seconds.",
+    )
+    RATE_LIMIT_EXPORT_PER_MINUTE: int = Field(
+        default=10,
+        ge=1,
+        le=120,
+        description="Table export requests allowed per client IP in any 60 seconds.",
     )
     CLIENT_IP_HEADER: str | None = Field(
         default=None,

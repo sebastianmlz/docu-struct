@@ -139,6 +139,37 @@ def test_sanitize_filename_oversized_extension_does_not_expose_pdf():
     assert not clean.lower().endswith(".pdf")
 
 
+@pytest.mark.parametrize("max_keys", [0, -1])
+def test_rate_limiter_requires_positive_max_keys(max_keys):
+    with pytest.raises(ValueError, match="max_keys"):
+        InMemoryRateLimiter(max_keys=max_keys)
+
+
+def test_rate_limiter_defaults_to_10000_keys():
+    limiter = InMemoryRateLimiter()
+    for key in range(10_000):
+        assert limiter.is_allowed(str(key), max_requests=1) == (True, 0)
+    assert len(limiter._requests) == 10_000
+
+    assert limiter.is_allowed("new", max_requests=1) == (True, 0)
+    assert len(limiter._requests) == 10_000
+    assert "0" not in limiter._requests
+    assert "new" in limiter._requests
+
+
+def test_rate_limiter_evicts_oldest_key_only_for_new_keys():
+    limiter = InMemoryRateLimiter(max_keys=2)
+    for key in ("first", "second", "first"):
+        assert limiter.is_allowed(key, max_requests=2) == (True, 0)
+    assert not limiter.is_allowed("first", max_requests=2)[0]
+    assert list(limiter._requests) == ["first", "second"]
+
+    assert limiter.is_allowed("third", max_requests=2) == (True, 0)
+    assert list(limiter._requests) == ["second", "third"]
+    assert limiter.is_allowed("first", max_requests=2) == (True, 0)
+    assert list(limiter._requests) == ["third", "first"]
+
+
 def test_in_memory_rate_limiter_logic():
     limiter = InMemoryRateLimiter()
     test_ip = "192.0.2.45"
@@ -153,7 +184,8 @@ def test_in_memory_rate_limiter_logic():
     assert retry_after > 0
 
 
-def test_process_endpoint_rate_limiting_enforced(monkeypatch):
+@pytest.mark.parametrize("path", ["/api/v1/documents/process", "/api/v1/documents/process/stream"])
+def test_process_endpoint_rate_limiting_enforced(monkeypatch, path):
     """Going over the limit returns 429 with Retry-After, counted by the configured client IP header."""
     monkeypatch.setattr(settings, "CLIENT_IP_HEADER", "X-Forwarded-For")
     test_ip = "198.51.100.99"
@@ -166,30 +198,29 @@ def test_process_endpoint_rate_limiting_enforced(monkeypatch):
         rate_limiter.is_allowed(test_ip, max_requests=limit, window_seconds=60)
 
     # The next request from that IP is rejected.
-    response = client.post(
-        "/api/v1/documents/process",
-        files={"file": ("doc.pdf", fake_pdf, "application/pdf")},
-        headers=headers,
-    )
+    with patch.object(Request, "stream", side_effect=AssertionError("Read a rejected upload")) as stream:
+        response = client.post(path, files={"file": ("doc.pdf", fake_pdf, "application/pdf")}, headers=headers)
+    stream.assert_not_called()
     assert response.status_code == 429
     assert response.json() == {"code": "rate_limit_exceeded", "message": "The processing rate limit was exceeded."}
-    assert "Retry-After" in response.headers
+    assert int(response.headers["Retry-After"]) > 0
 
 
-def test_changing_forwarded_header_does_not_avoid_rate_limit(monkeypatch):
+@pytest.mark.parametrize("path", ["/api/v1/documents/process", "/api/v1/documents/process/stream"])
+def test_changing_forwarded_header_does_not_avoid_rate_limit(monkeypatch, path):
     """By default the header is ignored, so a new value on each request still counts for the same client."""
     assert Settings.model_fields["CLIENT_IP_HEADER"].default is None
     monkeypatch.setattr(settings, "CLIENT_IP_HEADER", None)
     statuses = [
         client.post(
-            "/api/v1/documents/process",
-            files={"file": ("doc.pdf", b"%PDF-1.4 dummy valid header content", "application/pdf")},
+            path,
+            files={"file": ("doc.pdf", b"invalid signature", "application/pdf")},
             headers={"X-Forwarded-For": f"198.51.100.{i}"},
         ).status_code
         for i in range(settings.RATE_LIMIT_PROCESS_PER_MINUTE + 1)
     ]
 
-    assert statuses[-1] == 429
+    assert statuses == [400] * settings.RATE_LIMIT_PROCESS_PER_MINUTE + [429]
 
 
 def _request_with_headers(*headers: tuple[str, str]) -> Request:

@@ -1,12 +1,13 @@
 """The FastAPI application: lifespan, middleware, static files and metrics endpoints."""
 
 import logging
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
@@ -15,11 +16,11 @@ from fastapi.routing import iter_route_contexts
 from fastapi.staticfiles import StaticFiles
 from pydantic import TypeAdapter
 from starlette.datastructures import Headers
-from starlette.exceptions import HTTPException
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from docustruct.api.router import api_router
 from docustruct.core.config import settings
-from docustruct.core.logging import set_request_id, setup_logging
+from docustruct.core.logging import request_id_ctx, set_request_id, setup_logging
 from docustruct.core.telemetry import telemetry_registry
 from docustruct.schemas.api_response import ApiError, StreamEvent, TelemetryResponse
 from docustruct.web.router import web_router
@@ -72,8 +73,8 @@ app = FastAPI(
 )
 
 
-@app.exception_handler(HTTPException)
-async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
     if isinstance(exc.detail, ApiError):
         error = exc.detail
     elif exc.status_code == 404:
@@ -130,11 +131,12 @@ async def record_request_metrics(request: Request, call_next):
         )
 
 
+cors_origins = settings.cors_origins_list
 app.add_middleware(
     ApiCORSMiddleware,
-    allow_origins=settings.cors_origins_list,
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=cors_origins,
+    allow_credentials="*" not in cors_origins,
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -142,8 +144,10 @@ app.add_middleware(
 @app.middleware("http")
 async def add_response_headers(request: Request, call_next):
     """Attach request IDs and security headers even when request processing or telemetry fails."""
-    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
-    set_request_id(request_id)
+    request_id = request.headers.get("X-Request-ID", "")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", request_id):
+        request_id = str(uuid.uuid4())
+    token = set_request_id(request_id)
 
     try:
         response: Response = await call_next(request)
@@ -151,6 +155,8 @@ async def add_response_headers(request: Request, call_next):
         logger.error("Unhandled request error: %s", type(exc).__name__)
         error = ApiError(code="internal_error", message="An internal server error occurred.")
         response = JSONResponse(error.model_dump(), status_code=500)
+    finally:
+        request_id_ctx.reset(token)
 
     response.headers["X-Request-ID"] = request_id
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -182,6 +188,17 @@ app.include_router(web_router)
 app.include_router(api_router)
 
 
+METRICS_ERRORS: dict[int | str, dict[str, object]] = {
+    404: {"model": ApiError, "description": "Returns `metrics_disabled` when `METRICS_ENABLED=false`."},
+    500: {"model": ApiError, "description": "Internal server error."},
+}
+
+
+def _require_metrics_enabled() -> None:
+    if not settings.METRICS_ENABLED:
+        raise HTTPException(status_code=404, detail=ApiError(code="metrics_disabled", message="Metrics are disabled."))
+
+
 @app.get(
     "/metrics",
     response_class=Response,
@@ -196,16 +213,12 @@ app.include_router(api_router)
                 }
             },
         },
-        404: {"model": ApiError, "description": "Metrics endpoint is disabled."},
-        500: {"model": ApiError, "description": "Internal server error."},
+        **METRICS_ERRORS,
     },
 )
 async def prometheus_metrics():
     """Export operational metrics in Prometheus format."""
-    if not settings.METRICS_ENABLED:
-        return JSONResponse(
-            ApiError(code="metrics_disabled", message="Metrics are disabled.").model_dump(), status_code=404
-        )
+    _require_metrics_enabled()
     exposition = telemetry_registry.generate_prometheus_exposition()
     return Response(content=exposition, media_type="text/plain; version=0.0.4; charset=utf-8")
 
@@ -215,10 +228,11 @@ async def prometheus_metrics():
     response_model=TelemetryResponse,
     summary="Operational summary as JSON",
     tags=["Telemetry"],
-    responses={500: {"model": ApiError, "description": "Internal server error."}},
+    responses=METRICS_ERRORS,
 )
 async def json_telemetry():
     """Return operational statistics as JSON."""
+    _require_metrics_enabled()
     return telemetry_registry.to_json()
 
 

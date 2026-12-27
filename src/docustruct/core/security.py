@@ -9,6 +9,7 @@ import logging
 import re
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from os.path import splitext
@@ -88,13 +89,15 @@ def get_client_ip(request: Request) -> str:
 class InMemoryRateLimiter:
     """Sliding window rate limiter, thread-safe and in memory.
 
-    It needs no Redis, which suits a single server. Inactive keys are removed from time to time
-    so that memory does not grow.
+    Inactive keys are removed periodically. At capacity, a new key replaces the oldest inserted key.
     """
 
-    def __init__(self, cleanup_interval_seconds: int = 300) -> None:
+    def __init__(self, cleanup_interval_seconds: int = 300, max_keys: int = 10_000) -> None:
+        if max_keys <= 0:
+            raise ValueError("max_keys must be positive.")
+        self._max_keys = max_keys
         self._lock = threading.Lock()
-        self._requests: dict[str, list[float]] = {}
+        self._requests: OrderedDict[str, list[float]] = OrderedDict()
         self._cleanup_interval = cleanup_interval_seconds
         self._last_cleanup = time.monotonic()
 
@@ -119,6 +122,8 @@ class InMemoryRateLimiter:
                 return False, retry_after
 
             valid_timestamps.append(now)
+            if key not in self._requests and len(self._requests) >= self._max_keys:
+                self._requests.popitem(last=False)
             self._requests[key] = valid_timestamps
             return True, 0
 
@@ -138,6 +143,7 @@ class InMemoryRateLimiter:
 
 
 rate_limiter = InMemoryRateLimiter()
+export_rate_limiter = InMemoryRateLimiter()
 
 
 class ConcurrencyGuard:

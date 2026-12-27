@@ -43,6 +43,26 @@ def test_download_unified_table(extension, mime):
             assert b"<f>" not in archive.read("xl/worksheets/sheet1.xml")
 
 
+async def test_export_limit_is_shared_by_formats_and_separate_per_ip(monkeypatch):
+    monkeypatch.setattr(settings, "CLIENT_IP_HEADER", "X-Real-IP")
+    monkeypatch.setattr(settings, "RATE_LIMIT_EXPORT_PER_MINUTE", 1)
+    headers = {"X-Real-IP": "192.0.2.1"}
+
+    async def chunks():
+        pytest.fail("Read a rate-limited body")
+        yield b"x"
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as session:
+        assert (await session.post(f"{URL}/csv", headers=headers, json=TABLE)).status_code == 200
+        response = await session.post(f"{URL}/xlsx", headers=headers, content=chunks())
+        assert response.status_code == 429
+        assert ApiError.model_validate(response.json()).code == "rate_limit_exceeded"
+        assert 1 <= int(response.headers["Retry-After"]) <= 60
+        assert documents.rate_limiter.is_allowed("192.0.2.1", 1) == (True, 0)
+        other = await session.post(f"{URL}/xlsx", headers={"X-Real-IP": "192.0.2.2"}, json=TABLE)
+        assert other.status_code == 200
+
+
 @pytest.mark.parametrize("extension", ["csv", "xlsx"])
 def test_export_needs_no_model_or_document_quota(monkeypatch, extension):
     monkeypatch.setattr(settings, "DAILY_DOCUMENT_LIMIT", 1)
@@ -82,14 +102,27 @@ def test_export_limits_streamed_body_without_content_length():
     assert ApiError.model_validate(response.json()).code == "table_too_large"
 
 
-async def test_export_stops_reading_when_body_exceeds_limit():
+@pytest.mark.parametrize("length", [str(tables.MAX_TABLE_BYTES + 1), "9" * 5000], ids=["over-limit", "long"])
+async def test_export_rejects_large_content_length_before_reading(length):
+    async def chunks():
+        pytest.fail("Read a body declared too large")
+        yield b"x"
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as session:
+        response = await session.post(f"{URL}/csv", headers={"Content-Length": length}, content=chunks())
+    assert response.status_code == 413
+    assert ApiError.model_validate(response.json()).code == "table_too_large"
+
+
+@pytest.mark.parametrize("headers", [{}, {"Content-Length": "1"}, {"Content-Length": "invalid"}])
+async def test_export_stops_reading_when_body_exceeds_limit(headers):
     async def chunks():
         yield b" " * 1024 * 1024
         yield b"x"
         pytest.fail("Read past the first oversized chunk")
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as session:
-        response = await session.post(f"{URL}/csv", content=chunks())
+        response = await session.post(f"{URL}/csv", headers=headers, content=chunks())
     assert response.status_code == 413
     assert ApiError.model_validate(response.json()).code == "table_too_large"
 

@@ -9,6 +9,8 @@ services:
     stop_grace_period: 65s
     ports:
       - "8000:8000"
+    volumes:
+      - quota-data:/app/var
     env_file:
       - .env
     environment:
@@ -29,3 +31,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+volumes:
+  quota-data:

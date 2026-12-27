@@ -352,6 +352,24 @@
               }
             }
           },
+          "429": {
+            "description": "Table export rate limit exceeded.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error.",
             "content": {
@@ -427,7 +445,7 @@
             }
           },
           "404": {
-            "description": "Metrics endpoint is disabled.",
+            "description": "Returns `metrics_disabled` when `METRICS_ENABLED=false`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -464,6 +482,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TelemetryResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Returns `metrics_disabled` when `METRICS_ENABLED=false`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }

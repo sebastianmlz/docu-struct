@@ -4,7 +4,7 @@ import json
 import logging
 import sys
 import warnings
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 from datetime import UTC, datetime
 
 from docustruct.core.config import settings
@@ -16,8 +16,8 @@ def get_request_id() -> str:
     return request_id_ctx.get()
 
 
-def set_request_id(req_id: str) -> None:
-    request_id_ctx.set(req_id)
+def set_request_id(req_id: str) -> Token[str]:
+    return request_id_ctx.set(req_id)
 
 
 class RequestIdFilter(logging.Filter):
