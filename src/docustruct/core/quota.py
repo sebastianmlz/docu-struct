@@ -6,12 +6,34 @@ from contextlib import closing, suppress
 from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
 from math import ceil
+from threading import Lock
+from time import monotonic, sleep
 
 from docustruct.core.config import settings
+
+_init_lock = Lock()
 
 
 class QuotaUnavailableError(Exception):
     """The daily counter could not be recorded."""
+
+
+def _initialize(db: sqlite3.Connection) -> None:
+    with _init_lock:
+        # Concurrent journal mode changes can return SQLITE_BUSY without waiting for the busy timeout.
+        deadline = monotonic() + 5
+        while True:
+            try:
+                db.execute("PRAGMA journal_mode=WAL").fetchone()
+                break
+            except sqlite3.OperationalError as exc:
+                if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY or monotonic() >= deadline:
+                    raise
+                sleep(0.01)
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='usage'").fetchone():
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS usage (day TEXT, visitor BLOB, attempts INTEGER, PRIMARY KEY(day, visitor))"
+            )
 
 
 def reserve_document(client_ip: str) -> int:
@@ -22,13 +44,12 @@ def reserve_document(client_ip: str) -> int:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(path)) as db, db:
+            db.execute("PRAGMA busy_timeout=5000")
+            _initialize(db)
             db.execute("BEGIN IMMEDIATE")
             now = datetime.now(UTC)
             day = now.date().isoformat()
             visitor = hashlib.sha256(f"{day}:{client_ip}".encode()).digest()
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS usage (day TEXT, visitor BLOB, attempts INTEGER, PRIMARY KEY(day, visitor))"
-            )
             db.execute("DELETE FROM usage WHERE day < ?", (day,))
             result = db.execute(
                 """
