@@ -8,6 +8,7 @@ import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
+from threading import Event
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
@@ -42,7 +43,6 @@ from docustruct.services.pdf_converter import (
     ExceededPageLimitError,
     PageDimensionExceededError,
     PDFConverterService,
-    RenderedDocument,
 )
 from docustruct.services.postprocessor import DocumentPostprocessor
 from docustruct.services.vision_extractor import (
@@ -131,6 +131,7 @@ class ProcessingJob:
     cache_key: str
     start_time: float
     slot: AsyncExitStack
+    client_ip: str
 
 
 async def prepare_document(
@@ -208,24 +209,7 @@ async def prepare_document(
     try:
         async with AsyncExitStack() as slot:
             await slot.enter_async_context(concurrency_guard.acquire_slot())
-            if settings.DAILY_DOCUMENT_LIMIT:
-                retry_after = await asyncio.to_thread(reserve_document, get_client_ip(request))
-                if retry_after:
-                    telemetry_registry.record_ratelimit_rejection()
-                    raise HTTPException(
-                        429,
-                        ApiError(
-                            code="daily_limit_exceeded", message="Daily document limit reached. Try again at 00:00 UTC."
-                        ),
-                        headers={"Retry-After": str(retry_after)},
-                    )
-            yield ProcessingJob(document_id, filename, pdf_bytes, cache_key, start_time, slot)
-    except QuotaUnavailableError as exc:
-        raise HTTPException(
-            503,
-            ApiError(code="quota_unavailable", message="Could not check the daily document limit."),
-            headers={"Retry-After": "60"},
-        ) from exc
+            yield ProcessingJob(document_id, filename, pdf_bytes, cache_key, start_time, slot, get_client_ip(request))
     except ServerCapacityExceededError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -237,21 +221,52 @@ async def prepare_document(
 PreparedDocument = Annotated[ProcessingJob | DocumentProcessResponse, Depends(prepare_document)]
 
 
+class QuotaError(HTTPException):
+    """Quota failures must reach the client before the stream starts."""
+
+
+def check_daily_quota(client_ip: str, cancelled: Event) -> None:
+    try:
+        retry_after = reserve_document(client_ip, cancelled)
+    except QuotaUnavailableError as exc:
+        raise QuotaError(
+            503,
+            ApiError(code="quota_unavailable", message="Could not check the daily document limit."),
+            headers={"Retry-After": "60"},
+        ) from exc
+    if retry_after:
+        telemetry_registry.record_ratelimit_rejection()
+        raise QuotaError(
+            429,
+            ApiError(code="daily_limit_exceeded", message="Daily document limit reached. Try again at 00:00 UTC."),
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
 async def analyze(job: ProcessingJob, progress: Callable[[int, int], None] | None = None) -> DocumentProcessResponse:
     document_id = job.document_id
-    render: asyncio.Task[RenderedDocument] | None = None
+    worker: asyncio.Task[object] | None = None
 
     async def _execute_analysis():
-        nonlocal render
+        nonlocal worker
         # Rendering with pypdfium2, in memory and in a thread so the event loop stays free.
         pdf_converter = PDFConverterService()
         render = asyncio.create_task(asyncio.to_thread(pdf_converter.convert, job.pdf_bytes))
+        worker = render
         rendered_doc = await asyncio.shield(render)
 
+        vision_service = VisionExtractorService()
+        if settings.DAILY_DOCUMENT_LIMIT:
+            cancelled = Event()
+            worker = asyncio.create_task(asyncio.to_thread(check_daily_quota, job.client_ip, cancelled))
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
         completed = 0
         if progress:
             progress(completed, rendered_doc.total_pages)
-        vision_service = VisionExtractorService()
         # Limits the concurrent model calls of one document.
         page_sem = asyncio.Semaphore(settings.PAGE_EXTRACTION_CONCURRENCY)
 
@@ -304,13 +319,13 @@ async def analyze(job: ProcessingJob, progress: Callable[[int, int], None] | Non
         try:
             unified_result = await asyncio.wait_for(_execute_analysis(), timeout=settings.DOCUMENT_TIMEOUT_SECONDS)
         except asyncio.CancelledError:
-            if render is not None:
-                await asyncio.shield(asyncio.gather(render, return_exceptions=True))
+            if worker is not None:
+                await asyncio.shield(asyncio.gather(worker, return_exceptions=True))
             raise
         finally:
-            if render is not None and not render.done():
-                # A timeout cannot stop the renderer thread. Transfer its slot to the cleanup task.
-                cleanup = asyncio.create_task(release_after_render(render, job.slot.pop_all()))
+            if worker is not None and not worker.done():
+                # A timeout cannot stop a worker thread. Transfer its slot to the cleanup task.
+                cleanup = asyncio.create_task(release_after_worker(worker, job.slot.pop_all()))
                 pending_cleanup.add(cleanup)
                 cleanup.add_done_callback(pending_cleanup.discard)
             else:
@@ -386,9 +401,9 @@ async def analyze(job: ProcessingJob, progress: Callable[[int, int], None] | Non
 pending_cleanup: set[asyncio.Task[None]] = set()
 
 
-async def release_after_render(render: asyncio.Task[RenderedDocument], slot: AsyncExitStack) -> None:
+async def release_after_worker(worker: asyncio.Task[object], slot: AsyncExitStack) -> None:
     async with slot:
-        await asyncio.gather(render, return_exceptions=True)
+        await asyncio.gather(worker, return_exceptions=True)
 
 
 _CACHE_STATUS_HEADER = {
@@ -450,6 +465,16 @@ async def process_document(
 
 class DocumentStream(StreamingResponse):
     body_iterator: AsyncGenerator[str, None]
+    started = False
+
+    async def stream_response(self, send: Send) -> None:
+        first = await anext(self.body_iterator)
+        self.started = True
+        await send({"type": "http.response.start", "status": self.status_code, "headers": self.raw_headers})
+        await send({"type": "http.response.body", "body": first.encode(self.charset), "more_body": True})
+        async for event in self.body_iterator:
+            await send({"type": "http.response.body", "body": event.encode(self.charset), "more_body": True})
+        await send({"type": "http.response.body", "body": b"", "more_body": False})
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         # ASGI 2.4 send failures cannot detect a disconnect between progress events.
@@ -464,6 +489,9 @@ class DocumentStream(StreamingResponse):
             disconnect.cancel()
             await asyncio.gather(stream, disconnect, return_exceptions=True)
             await self.body_iterator.aclose()
+        if not self.started:
+            # The middleware still needs a response when the client disconnects before the first event.
+            await Response(status_code=204)(scope, receive, send)
 
 
 async def stream_events(document: ProcessingJob | DocumentProcessResponse) -> AsyncGenerator[str, None]:
@@ -471,7 +499,7 @@ async def stream_events(document: ProcessingJob | DocumentProcessResponse) -> As
         yield json.dumps({"type": "result", "result": document.model_dump(mode="json")}) + "\n"
         return
 
-    events: asyncio.Queue[dict] = asyncio.Queue()
+    events: asyncio.Queue[dict | QuotaError] = asyncio.Queue()
 
     def progress(completed: int, total: int) -> None:
         events.put_nowait({"type": "progress", "completed_pages": completed, "total_pages": total})
@@ -480,6 +508,8 @@ async def stream_events(document: ProcessingJob | DocumentProcessResponse) -> As
         try:
             result = await analyze(job, progress)
             events.put_nowait({"type": "result", "result": result.model_dump(mode="json")})
+        except QuotaError as exc:
+            events.put_nowait(exc)
         except (Exception, asyncio.CancelledError) as exc:
             producer = asyncio.current_task()
             if isinstance(exc, asyncio.CancelledError) and producer is not None and producer.cancelling():
@@ -495,6 +525,8 @@ async def stream_events(document: ProcessingJob | DocumentProcessResponse) -> As
     try:
         while True:
             event = await events.get()
+            if isinstance(event, QuotaError):
+                raise event
             yield json.dumps(event) + "\n"
             if event["type"] != "progress":
                 return

@@ -7,7 +7,7 @@ from contextlib import closing, suppress
 from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
 from math import ceil
-from threading import Lock
+from threading import Event, Lock
 from time import monotonic, sleep
 
 from docustruct.core.config import settings
@@ -37,7 +37,7 @@ def _initialize(db: sqlite3.Connection) -> None:
             )
 
 
-def reserve_document(client_ip: str) -> int:
+def reserve_document(client_ip: str, cancelled: Event | None = None) -> int:
     """Reserve one attempt or return the seconds until midnight UTC."""
     with suppress(ValueError):
         client_ip = str(ip_address(client_ip))
@@ -48,6 +48,8 @@ def reserve_document(client_ip: str) -> int:
             db.execute("PRAGMA busy_timeout=5000")
             _initialize(db)
             db.execute("BEGIN IMMEDIATE")
+            if cancelled is not None and cancelled.is_set():
+                raise QuotaUnavailableError
             now = datetime.now(UTC)
             day = now.date().isoformat()
             message = f"{day}:{client_ip}".encode()
@@ -61,6 +63,8 @@ def reserve_document(client_ip: str) -> int:
                 """,
                 (day, visitor, settings.DAILY_DOCUMENT_LIMIT),
             )
+            if cancelled is not None and cancelled.is_set():
+                raise QuotaUnavailableError
             if result.rowcount:
                 return 0
             midnight = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)

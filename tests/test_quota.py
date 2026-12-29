@@ -1,5 +1,6 @@
 """Daily document limits across clients, routes and workers."""
 
+import asyncio
 import hashlib
 import hmac
 import sqlite3
@@ -7,8 +8,8 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime
 from multiprocessing import get_context
-from threading import Barrier
-from unittest.mock import AsyncMock, patch
+from threading import Barrier, Event
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,11 +17,13 @@ from pydantic import SecretStr, ValidationError
 
 from docustruct.core.cache import document_cache
 from docustruct.core.config import Settings, settings
-from docustruct.core.quota import reserve_document
+from docustruct.core.quota import QuotaUnavailableError, reserve_document
+from docustruct.core.security import concurrency_guard
 from docustruct.main import app
 from docustruct.services.vision_extractor import VisionExtractorService
 from tests.test_api import create_synthetic_pdf
 from tests.test_partial_extraction import PROCESS, table_page
+from tests.test_stream import STREAM, run_request
 
 
 @pytest.fixture
@@ -32,6 +35,69 @@ def quota(monkeypatch, tmp_path):
     extract = AsyncMock(return_value=table_page(1))
     monkeypatch.setattr(VisionExtractorService, "aextract_page", extract)
     return extract
+
+
+def test_cancellation_during_insert_rolls_back_reservation(quota, monkeypatch):
+    cancelled = Event()
+    connect = sqlite3.connect
+
+    def cancel_on_insert(sql):
+        if sql.lstrip().startswith("INSERT INTO usage"):
+            cancelled.set()
+
+    def traced_connect(path):
+        db = connect(path)
+        db.set_trace_callback(cancel_on_insert)
+        return db
+
+    monkeypatch.setattr(sqlite3, "connect", traced_connect)
+    with pytest.raises(QuotaUnavailableError):
+        reserve_document("192.0.2.1", cancelled)
+    assert cancelled.is_set()
+    assert reserve_document("192.0.2.1") == 0
+
+
+@pytest.mark.parametrize("route,disconnect", [(PROCESS, False), (STREAM, False), (STREAM, True)])
+async def test_cancelled_reservation_does_not_charge(quota, monkeypatch, route, disconnect):
+    assert reserve_document("192.0.2.1") == 0
+    closed = asyncio.Event()
+    started = asyncio.Event()
+    finished = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def reserve(*args, **kwargs):
+        loop.call_soon_threadsafe(started.set)
+        try:
+            return reserve_document(*args, **kwargs)
+        finally:
+            loop.call_soon_threadsafe(finished.set)
+
+    monkeypatch.setattr("docustruct.api.v1.documents.reserve_document", reserve)
+    if not disconnect:
+        monkeypatch.setattr(settings, "DOCUMENT_TIMEOUT_SECONDS", 0.5)
+    send = AsyncMock()
+    with closing(sqlite3.connect(settings.DAILY_QUOTA_DB)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        request = asyncio.create_task(run_request("2.4", closed, send, route))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            if disconnect:
+                closed.set()
+                await asyncio.wait({request}, timeout=0.1)
+            else:
+                await asyncio.wait_for(request, 2)
+                assert any(b"processing_timeout" in call.args[0].get("body", b"") for call in send.await_args_list)
+            active = concurrency_guard.active_jobs
+        finally:
+            db.rollback()
+            await request
+        await asyncio.wait_for(finished.wait(), 2)
+        quota.assert_not_awaited()
+        assert db.execute("SELECT SUM(attempts) FROM usage").fetchone() == (1,)
+        assert active == 1
+        async with asyncio.timeout(2):
+            while concurrency_guard.active_jobs:
+                await asyncio.sleep(0.01)
 
 
 @pytest.mark.parametrize("first,second", [(PROCESS, PROCESS + "/stream"), (PROCESS + "/stream", PROCESS)])
@@ -189,6 +255,33 @@ def test_disabled_quota_creates_no_database(quota, monkeypatch):
 
 
 @pytest.mark.parametrize("route", [PROCESS, PROCESS + "/stream"])
+@pytest.mark.parametrize("code", ["corrupt_pdf", "empty_pdf", "page_limit_exceeded", "page_too_large"])
+def test_invalid_pdf_leaves_quota_unused(quota, monkeypatch, route, code):
+    client = TestClient(app)
+    with monkeypatch.context() as limits:
+        limits.setattr(settings, "MAX_PAGES_PER_DOCUMENT", 1)
+        if code == "page_too_large":
+            limits.setattr(settings, "MAX_PAGE_DIMENSION_POINTS", 800)
+        pages = 2 if code == "page_limit_exceeded" else 1
+        pdf = b"%PDF-1.7 damaged" if code == "corrupt_pdf" else create_synthetic_pdf(pages)
+        if code == "empty_pdf":
+            # PDFium can reject a zero-page file before the converter checks its length.
+            document = MagicMock()
+            document.return_value.__len__.return_value = 0
+            limits.setattr("docustruct.services.pdf_converter.pdfium.PdfDocument", document)
+        response = client.post(route, files={"file": ("invalid.pdf", pdf)})
+    if route == PROCESS:
+        assert response.status_code == 400
+        assert response.json()["code"] == code
+    else:
+        assert response.json()["error"]["code"] == code
+    quota.assert_not_awaited()
+    assert not settings.DAILY_QUOTA_DB.exists()
+    assert client.post(route, files={"file": ("valid.pdf", create_synthetic_pdf())}).status_code == 200
+    quota.assert_awaited_once()
+
+
+@pytest.mark.parametrize("route", [PROCESS, PROCESS + "/stream"])
 def test_missing_credentials_leave_quota_unused(quota, monkeypatch, route):
     files = {"file": ("test.pdf", create_synthetic_pdf(1), "application/pdf")}
     client = TestClient(app)
@@ -225,4 +318,5 @@ def test_unavailable_database_blocks_extraction(quota, tmp_path, monkeypatch, ro
     response = TestClient(app).post(route, files=files)
     assert response.status_code == 503
     assert response.json()["code"] == "quota_unavailable"
+    assert response.headers["Retry-After"] == "60"
     quota.assert_not_awaited()
