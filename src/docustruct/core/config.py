@@ -139,10 +139,13 @@ class Settings(BaseSettings):
         default=600,
         ge=10,
         le=1800,
-        description=(
-            "Seconds to render and extract a document before a 504. It is also the timeout of the OpenAI client, "
-            "which applies it to each network operation, such as one read, not to the whole request."
-        ),
+        description="Seconds to render and extract a document before a 504.",
+    )
+    MODEL_TIMEOUT_SECONDS: float = Field(
+        default=60,
+        ge=0.001,
+        allow_inf_nan=False,
+        description="Network timeout in seconds for each model attempt, capped at the document timeout.",
     )
     STRICT_CSP_ENABLED: bool = Field(
         default=True,

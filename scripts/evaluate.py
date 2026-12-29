@@ -130,12 +130,11 @@ def model_settings(extractor: VisionExtractorService) -> dict[str, object]:
     configured = {
         "temperature": extractor.temperature,
         "reasoning_effort": extractor.reasoning_effort,
-        "timeout_seconds": settings.DOCUMENT_TIMEOUT_SECONDS,
+        "timeout_seconds": settings.MODEL_TIMEOUT_SECONDS,
     }
     requested = configured.copy()
-    if provider == "google":
-        requested.update(reasoning_effort=None, timeout_seconds=None)
-    elif model.lower().startswith(("gpt-5", "o1", "o3", "o4")) and extractor.reasoning_effort:
+    requested["timeout_seconds"] = min(settings.MODEL_TIMEOUT_SECONDS, settings.DOCUMENT_TIMEOUT_SECONDS)
+    if provider == "openai" and model.lower().startswith(("gpt-5", "o1", "o3", "o4")) and extractor.reasoning_effort:
         requested["temperature"] = None
     else:
         requested["reasoning_effort"] = None

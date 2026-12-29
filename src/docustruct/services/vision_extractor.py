@@ -150,6 +150,7 @@ class VisionExtractorService:
             return self._custom_llm
 
         provider = settings.get_provider_for_model(self.model_name)
+        timeout = min(settings.MODEL_TIMEOUT_SECONDS, settings.DOCUMENT_TIMEOUT_SECONDS)
 
         if provider == "google":
             if not settings.is_gemini_configured:
@@ -161,6 +162,7 @@ class VisionExtractorService:
                 model=self.model_name,
                 google_api_key=settings.effective_gemini_key,
                 temperature=self.temperature,
+                timeout=timeout,
                 # Only `aextract_page` retries. For this client, 1 means a single attempt.
                 max_retries=1,
             )
@@ -174,7 +176,7 @@ class VisionExtractorService:
             "api_key": settings.effective_openai_key,
             # Only `aextract_page` retries.
             "max_retries": 0,
-            "timeout": settings.DOCUMENT_TIMEOUT_SECONDS,
+            "timeout": timeout,
         }
 
         if settings.OPENAI_BASE_URL:

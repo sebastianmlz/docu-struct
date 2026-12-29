@@ -1,5 +1,6 @@
 """Model errors with the real clients of both providers, against a local HTTP server."""
 
+import asyncio
 import json
 import socket
 import threading
@@ -12,9 +13,9 @@ import pytest
 from fastapi.testclient import TestClient
 from langchain_core.exceptions import ModelRateLimitError
 from langchain_core.runnables import RunnableLambda
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
-from docustruct.core.config import settings
+from docustruct.core.config import Settings, settings
 from docustruct.core.logging import setup_logging
 from docustruct.main import app
 from docustruct.services import vision_extractor
@@ -184,12 +185,21 @@ def sleep(monkeypatch):
 
 
 def service_with_real_client(monkeypatch, name, client_timeout=30):
-    # The client is the one the service builds. Only its time limit changes.
-    monkeypatch.setattr(settings, "DOCUMENT_TIMEOUT_SECONDS", client_timeout)
-    llm = VisionExtractorService(model_name=MODELS[name])._get_llm()
-    if name == "google":
-        llm.timeout = client_timeout
-    return VisionExtractorService(model_name=MODELS[name], llm_instance=llm)
+    monkeypatch.setattr(settings, "MODEL_TIMEOUT_SECONDS", client_timeout)
+    return VisionExtractorService(model_name=MODELS[name])
+
+
+@pytest.mark.parametrize("timeout", [0.0009, 0, -1])
+def test_model_timeout_must_be_at_least_one_millisecond(timeout):
+    with pytest.raises(ValidationError, match="MODEL_TIMEOUT_SECONDS"):
+        Settings(MODEL_TIMEOUT_SECONDS=timeout)
+
+
+@pytest.mark.parametrize("name", MODELS)
+@pytest.mark.parametrize(("attempt", "expected"), [(15, 15), (90, 60)])
+def test_client_timeout(provider, monkeypatch, name, attempt, expected):
+    client = service_with_real_client(monkeypatch, name, attempt)._get_llm()
+    assert (client.timeout if name == "google" else client.request_timeout) == expected
 
 
 async def extract_with_real_client(monkeypatch, name, client_timeout=30, max_attempts=4):
@@ -252,7 +262,11 @@ async def test_finished_answer_returns_all_its_blocks(provider, monkeypatch, nam
 async def test_transient_error_is_retried_only_by_the_service(provider, sleep, monkeypatch, name, reply):
     provider.reply = reply
 
-    error = await extract_with_real_client(monkeypatch, name, client_timeout=0.5 if reply == "silent" else 30)
+    if reply == "silent":
+        async with asyncio.timeout(10):
+            error = await extract_with_real_client(monkeypatch, name, client_timeout=0.5)
+    else:
+        error = await extract_with_real_client(monkeypatch, name)
 
     # More than 4 requests would mean that the client retries on its own too.
     assert provider.requests == 4
