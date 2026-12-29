@@ -340,21 +340,23 @@ def test_control_rejects_live_checkpoint_without_report() -> None:
 
 
 @pytest.mark.parametrize(
-    ("model", "provider", "effort", "temperature", "timeout"),
+    ("model", "provider", "effort", "temperature"),
     [
-        ("gemini-test", "google", None, 0.0, None),
-        ("gpt-5-test", "openai", "medium", None, 75),
-        ("gpt-4o", "openai", None, 0.0, 75),
+        ("gemini-test", "google", None, 0.0),
+        ("gpt-5-test", "openai", "medium", None),
+        ("gpt-4o", "openai", None, 0.0),
     ],
 )
-def test_configured_and_requested_settings(model, provider, effort, temperature, timeout, monkeypatch) -> None:
+@pytest.mark.parametrize(("attempt", "timeout"), [(60, 60), (90, 75)])
+def test_configured_and_requested_settings(model, provider, effort, temperature, attempt, timeout, monkeypatch) -> None:
+    monkeypatch.setattr(evaluate.settings, "MODEL_TIMEOUT_SECONDS", attempt)
     monkeypatch.setattr(evaluate.settings, "OPENAI_MODEL", model)
     monkeypatch.setattr(evaluate.settings, "GEMINI_API_KEY", SecretStr("dummy"))
     monkeypatch.setattr(evaluate.settings, "OPENAI_REASONING_EFFORT", "medium")
     monkeypatch.setattr(evaluate.settings, "DOCUMENT_TIMEOUT_SECONDS", 75)
     result = run("--max-calls", "1")
     assert result["provider"] == provider
-    assert result["configured"] == {"reasoning_effort": "medium", "temperature": 0.0, "timeout_seconds": 75}
+    assert result["configured"] == {"reasoning_effort": "medium", "temperature": 0.0, "timeout_seconds": attempt}
     assert result["requested"] == {"reasoning_effort": effort, "temperature": temperature, "timeout_seconds": timeout}
 
 
