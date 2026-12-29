@@ -50,7 +50,10 @@ async def run_request(spec_version, closed, send, path=STREAM):
 
 
 @pytest.mark.parametrize("spec_version", ["2.3", "2.4"])
-async def test_disconnect_holds_slot_until_render_finishes(monkeypatch, spec_version):
+@pytest.mark.parametrize("limit", [0, 1])
+async def test_disconnect_holds_slot_until_render_finishes(monkeypatch, spec_version, limit, tmp_path, caplog):
+    monkeypatch.setattr(settings, "DAILY_DOCUMENT_LIMIT", limit)
+    monkeypatch.setattr(settings, "DAILY_QUOTA_DB", tmp_path / "quota.sqlite3")
     closed = asyncio.Event()
     release = threading.Event()
     loop = asyncio.get_running_loop()
@@ -62,7 +65,8 @@ async def test_disconnect_holds_slot_until_render_finishes(monkeypatch, spec_ver
 
     monkeypatch.setattr(PDFConverterService, "convert", render)
     monkeypatch.setattr(VisionExtractorService, "aextract_page", AsyncMock())
-    request = asyncio.create_task(run_request(spec_version, closed, AsyncMock()))
+    send = AsyncMock()
+    request = asyncio.create_task(run_request(spec_version, closed, send))
     try:
         async with asyncio.timeout(5):
             await closed.wait()
@@ -71,6 +75,9 @@ async def test_disconnect_holds_slot_until_render_finishes(monkeypatch, spec_ver
     finally:
         release.set()
         await request
+    assert "Unhandled request error" not in caplog.text
+    assert all(call.args[0].get("status", 200) < 500 for call in send.await_args_list)
+    assert not settings.DAILY_QUOTA_DB.exists()
     assert concurrency_guard.active_jobs == 0
 
 

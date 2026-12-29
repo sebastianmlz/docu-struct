@@ -216,8 +216,9 @@ The limit per IP uses the address of the connection and ignores headers such as 
 ### Daily document limit
 
 Set `DAILY_DOCUMENT_LIMIT` to a positive number of processing attempts per IP across both upload endpoints.
-The default is 0 (disabled). Cache hits are free. Once a processing slot is reserved and the quota check
-succeeds, the attempt counts even if extraction fails. The limit resets at midnight UTC.
+The default is 0 (disabled). Cache hits, missing model configuration and invalid PDFs use no quota.
+After all pages pass validation and render successfully, the service reserves one attempt just before
+extraction. The attempt counts even if extraction fails. The limit resets at midnight UTC.
 
 Set `DAILY_QUOTA_DB` (default `var/quota.sqlite3`) to a file in a writable, persistent directory
 shared by all workers on one host. Separate databases enforce separate limits. Behind a proxy, configure
