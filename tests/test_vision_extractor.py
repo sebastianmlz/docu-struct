@@ -1,9 +1,11 @@
 """Comprehensive tests for VisionExtractorService, LCEL chains, and security defenses."""
 
+import asyncio
 import hashlib
 from unittest.mock import MagicMock, patch
 
 import pytest
+from langchain_core.exceptions import ModelRateLimitError
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableLambda
 from pydantic import SecretStr
@@ -43,7 +45,7 @@ def test_missing_api_key_raises_configuration_error():
     with patch("docustruct.services.vision_extractor.settings", empty_settings):
         with pytest.raises(OpenAIConfigurationError) as exc_info:
             service._get_llm()
-        assert "OPENAI_API_KEY no está configurada" in str(exc_info.value)
+        assert "OPENAI_API_KEY is missing or empty" in str(exc_info.value)
 
 
 def test_get_llm_configures_reasoning_effort_for_gpt5():
@@ -151,6 +153,36 @@ async def test_build_multimodal_message_without_context(page_number):
         {"type": "text", "text": expected_text},
         {"type": "image_url", "image_url": {"url": dummy_uri, "detail": "high"}},
     ]
+
+
+async def test_concurrent_pages_and_retries_share_one_client_and_chain():
+    images = []
+    both_pages = asyncio.Barrier(2)
+
+    async def answer(messages):
+        image = messages[1].content[1]["image_url"]["url"]
+        images.append(image)
+        if images.count(image) == 1:
+            await asyncio.wait_for(both_pages.wait(), timeout=2)
+            if image == "first":
+                raise ModelRateLimitError("Try again")
+        return model_answer(PageExtraction(page_number=1 if image == "first" else 2, blocks=[], page_summary=image))
+
+    with (
+        patch("docustruct.services.vision_extractor.ChatOpenAI") as client,
+        patch(
+            "docustruct.services.vision_extractor.settings", Settings(OPENAI_API_KEY=SecretStr("fake"), _env_file=None)
+        ),
+        patch("docustruct.services.vision_extractor.asyncio.sleep"),
+    ):
+        client.return_value.with_structured_output.return_value = RunnableLambda(answer)
+        service = VisionExtractorService(model_name="gpt-4o")
+        pages = await asyncio.gather(service.aextract_page("first", 1, 2), service.aextract_page("second", 2, 2))
+
+    assert [page.page_summary for page in pages] == ["first", "second"]
+    assert sorted(images) == ["first", "first", "second"]
+    client.assert_called_once()
+    client.return_value.with_structured_output.assert_called_once_with(PageExtraction, include_raw=True)
 
 
 async def test_aextract_page_returns_the_model_blocks():

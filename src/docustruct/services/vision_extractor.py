@@ -15,7 +15,7 @@ from typing import Any
 import httpx2
 from langchain_core.exceptions import ModelError
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_core.runnables import RunnableLambda
+from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_core.utils.json import parse_json_markdown
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
@@ -142,6 +142,7 @@ class VisionExtractorService:
         self.reasoning_effort = reasoning_effort or settings.OPENAI_REASONING_EFFORT
         self.temperature = temperature
         self._custom_llm = llm_instance
+        self._chain: Runnable[dict[str, Any], PageExtraction] | None = None
 
     def _get_llm(self) -> Any:
         """Builds the client of the model's provider. Raises OpenAIConfigurationError if its key is missing."""
@@ -153,8 +154,7 @@ class VisionExtractorService:
         if provider == "google":
             if not settings.is_gemini_configured:
                 raise OpenAIConfigurationError(
-                    "La variable de entorno GEMINI_API_KEY (o GOOGLE_API_KEY) no está configurada o está vacía. "
-                    "Configure su clave de Google AI Studio en el archivo .env."
+                    "Set GEMINI_API_KEY or GOOGLE_API_KEY in .env to your Google AI Studio key."
                 )
             logger.info("Creating ChatGoogleGenerativeAI with model '%s'", self.model_name)
             return ChatGoogleGenerativeAI(
@@ -167,10 +167,7 @@ class VisionExtractorService:
 
         # OpenAI, or a server compatible with its API.
         if not settings.is_openai_configured:
-            raise OpenAIConfigurationError(
-                "La variable de entorno OPENAI_API_KEY no está configurada o está vacía. "
-                "Configure una clave válida en su archivo .env antes de invocar el extractor visual."
-            )
+            raise OpenAIConfigurationError("OPENAI_API_KEY is missing or empty. Set it in .env.")
 
         kwargs: dict[str, Any] = {
             "model": self.model_name,
@@ -220,7 +217,7 @@ class VisionExtractorService:
         ]
         return [SystemMessage(content=SYSTEM_INSTRUCTION_PROMPT), HumanMessage(content=content)]
 
-    def build_lcel_chain(self):
+    def build_lcel_chain(self) -> Runnable[dict[str, Any], PageExtraction]:
         """A chain that builds the messages and asks the model for a PageExtraction."""
         llm = self._get_llm()
         structured_llm = llm.with_structured_output(PageExtraction, include_raw=True)
@@ -255,9 +252,10 @@ class VisionExtractorService:
                     attempt,
                     max_attempts,
                 )
-                chain = self.build_lcel_chain()
+                if self._chain is None:
+                    self._chain = self.build_lcel_chain()
 
-                result: PageExtraction = await chain.ainvoke(
+                result: PageExtraction = await self._chain.ainvoke(
                     {
                         "image_base64_uri": image_base64_uri,
                         "page_number": page_number,
