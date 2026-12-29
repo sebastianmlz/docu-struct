@@ -115,7 +115,9 @@ class PDFRoute(APIRoute):
                     raise HTTPException(400) from exc
             else:
                 request._form = FormData()
-            return await handler(request)
+            response = await handler(request)
+            response.headers["Cache-Control"] = "no-store"
+            return response
 
         return handle
 

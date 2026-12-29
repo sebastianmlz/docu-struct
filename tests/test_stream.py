@@ -135,6 +135,7 @@ def test_partial_stream_and_shared_cache(monkeypatch):
     response = client.post(STREAM, files=files)
     assert response.headers["content-type"] == "application/x-ndjson"
     assert response.headers["X-Cache-Status"] == "MISS"
+    assert response.headers.get("Cache-Control") == "no-store"
     events = [json.loads(line) for line in response.iter_lines()]
     assert events[-2]["completed_pages"] == 2
     assert events[-1]["type"] == "result"
@@ -159,6 +160,7 @@ def test_cache_hit_uses_current_upload_metadata(monkeypatch, path):
     monkeypatch.setattr(VisionExtractorService, "aextract_page", extract)
     first = client.post(PROCESS, files={"file": ("private.pdf", pdf)})
     assert first.headers["X-Cache-Status"] == "MISS"
+    assert first.headers.get("Cache-Control") == "no-store"
     first_data = first.json()["data"]
     assert first_data["filename"] == "private.pdf"
     assert first_data["document_id"].strip()
@@ -174,6 +176,7 @@ def test_cache_hit_uses_current_upload_metadata(monkeypatch, path):
     visitor = TestClient(app, client=("192.0.2.2", 5000))
     cached = visitor.post(path, files={"file": ("new upload.pdf", pdf)})
     assert cached.headers["X-Cache-Status"] == "HIT"
+    assert cached.headers.get("Cache-Control") == "no-store"
     result = cached.json()["result"] if path == STREAM else cached.json()
     data = result["data"]
     assert data["filename"] == "new_upload.pdf"
