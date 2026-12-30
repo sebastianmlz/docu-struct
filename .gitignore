@@ -20,38 +20,38 @@ wheels/
 .installed.cfg
 *.egg
 
-# Entornos Virtuales
+# Virtual environments
 venv/
 .venv/
 ENV/
 env/
 
-# Variables de entorno y secretos
+# Environment variables and secrets
 .env
 *.local.env
 
-# Pruebas y Cobertura
+# Tests and coverage
 .pytest_cache/
 .coverage
 htmlcov/
 
-# Logs y Temporales
+# Logs and temporary files
 *.log
 tmp/
 temp/
 
-# IDEs y Editores
+# IDEs and editors
 .vscode/
 .idea/
 *.swp
 *.swo
 
-# Sistema Operativo
+# Operating system files
 Thumbs.db
 Desktop.ini
 .DS_Store
 
-# Archivos pdf y documentos
+# PDFs and images
 *.pdf
 *.jpg
 *.jpeg
