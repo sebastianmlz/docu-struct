@@ -55,7 +55,7 @@ ignore = [
 "tests/**" = ["S101"]  # pytest uses assert
 
 [tool.mypy]
-files = ["src", "tests", "scripts"]
+files = ["app.py", "src", "tests", "scripts"]
 # It knows the arguments of the settings, such as `_env_file`.
 plugins = ["pydantic.mypy"]
 python_version = "3.12"
@@ -88,16 +88,16 @@ type = "simple"
 [tool.poe.tasks]
 dev = { cmd = "python -m docustruct.server --reload", help = "Run the service at http://localhost:8000 with reload" }
 openapi = { cmd = "python scripts/export_openapi.py", help = "Export the OpenAPI specification to openapi.json" }
-lint = { cmd = "ruff check src tests scripts", help = "Lint the code" }
+lint = { cmd = "ruff check app.py src tests scripts", help = "Lint the code" }
 fmt = { sequence = [
-    { cmd = "ruff check --fix --exit-zero src tests scripts" },
-    { cmd = "ruff format src tests scripts" },
+    { cmd = "ruff check --fix --exit-zero app.py src tests scripts" },
+    { cmd = "ruff format app.py src tests scripts" },
 ], help = "Format and fix the code" }
 types = { cmd = "mypy", help = "Check the types" }
 test = { cmd = "pytest", help = "Run the tests" }
 check = { sequence = [
     { ref = "lint" },
-    { cmd = "ruff format --check src tests scripts" },
+    { cmd = "ruff format --check app.py src tests scripts" },
     { ref = "types" },
     { ref = "test" },
 ], help = "Lint, format check, types and tests" }
