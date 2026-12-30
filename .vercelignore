@@ -1,0 +1,40 @@
+# Development and repository metadata
+.git/
+.github/
+.claude/
+.codex/
+.vscode/
+.idea/
+
+# Virtual environments and caches
+.venv/
+venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.uv-cache/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+
+# Local secrets and runtime state
+.env
+.env.*
+*.local.env
+var/
+tmp/
+temp/
+*.log
+
+# Tests, documentation, scripts and container files
+tests/
+docs/
+scripts/
+*.md
+LICENSE
+openapi.json
+.coverage
+htmlcov/
+Dockerfile
+.dockerignore
+docker-compose.yml

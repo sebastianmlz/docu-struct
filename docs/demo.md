@@ -30,7 +30,23 @@ and check whether the application can return its own timeout response. Measure s
 scale-to-zero across several runs. Local startup excludes image pulls and platform scheduling.
 These local results leave the hosting decision open.
 
-## Shared daily quotas on Vercel with Neon
+## Deploying the public demo on Vercel
+
+DocuStruct is configured for Vercel's zero-config FastAPI preset with Fluid Compute:
+
+- **Entrypoint detection**: `app.py` at the repository root exposes `app` from `docustruct.main`
+  (adding `src/` to `sys.path` if needed). Vercel detects `app.py` automatically without needing
+  legacy `builds` or `routes` entries in `vercel.json` (which would disable the native FastAPI
+  preset and Fluid Compute).
+- **Dependency installation**: Vercel installs Python 3.12 (`.python-version`) and locked
+  dependencies from `pyproject.toml` and `uv.lock`, while `.vercelignore` excludes non-runtime
+  files (`tests/`, `docs/`, `scripts/`, container files, and local caches).
+- **Request body limit (`MAX_UPLOAD_SIZE_MB=4`)**: Vercel Functions enforce a hard 4.5 MB request
+  body limit. Because DocuStruct allows up to 64 KiB of multipart overhead on top of the uploaded
+  file, configure `MAX_UPLOAD_SIZE_MB=4` (4 MiB = 4,194,304 bytes) on Vercel so valid uploads stay
+  below 4.5 MB and oversized files receive DocuStruct's structured HTTP `413` response.
+
+### Shared daily quotas with Neon
 
 Serverless functions do not share a persistent local filesystem across invocations or instances.
 To enforce `DAILY_DOCUMENT_LIMIT` consistently on Vercel, back the quota counter with Neon
@@ -64,6 +80,9 @@ Configure these environment variables in your Vercel project (for Preview and Pr
 
 | Variable | Recommended value | Notes |
 | --- | --- | --- |
+| `GEMINI_API_KEY` (or `OPENAI_API_KEY`) | Provider API key | Stored as a secret; set `GEMINI_API_KEY` for the default Gemini model or `OPENAI_API_KEY` with a `gpt-*` `OPENAI_MODEL`. |
+| `MAX_UPLOAD_SIZE_MB` | `4` | Keeps 4 MiB uploads plus 64 KiB multipart overhead below Vercel's hard 4.5 MB request body limit. |
+| `DOCUMENT_TIMEOUT_SECONDS` | Below Vercel function timeout (e.g., `120`) | Ensures DocuStruct returns a structured HTTP `504` before Vercel terminates the function. |
 | `DATABASE_URL` | Neon pooled URL (`?sslmode=require`) | Stored as a secret; enables PostgreSQL quota storage. |
 | `DAILY_DOCUMENT_LIMIT` | Positive integer (e.g., `5`) | Uncached document attempts per client IP per UTC day. |
 | `QUOTA_HASH_SECRET` | Strong random secret | Enables HMAC-SHA256 for visitor digests; use the same value across all instances. |
