@@ -61,6 +61,24 @@ def test_optimize_image_handles_rgba_alpha():
     assert optimized.mode == "RGB"
 
 
+@pytest.mark.parametrize("alpha, expected", [(0, 255), (128, 159), (255, 64)])
+def test_optimize_image_composites_grayscale_on_white(alpha, expected):
+    with Image.new("LA", (1, 1), (64, alpha)) as source:
+        with optimize_image_for_vision(source) as optimized:
+            assert optimized.getpixel((0, 0)) == (expected, expected, expected)
+        assert source.getpixel((0, 0)) == (64, alpha)
+
+
+@pytest.mark.parametrize("alpha, expected", [(0, 255), (128, 127), (255, 0)])
+def test_optimize_image_composites_palette_on_white(alpha, expected):
+    with Image.new("P", (1, 1), 0) as source:
+        source.putpalette([255, 0, 0])
+        source.info["transparency"] = bytes([alpha])
+        with optimize_image_for_vision(source) as optimized:
+            assert optimized.getpixel((0, 0)) == (255, expected, expected)
+        assert source.getpixel((0, 0)) == 0
+
+
 def test_convert_synthetic_pdf_success():
     pdf_bytes = create_synthetic_pdf(num_pages=3)
     service = PDFConverterService(dpi=150, max_pages=10)

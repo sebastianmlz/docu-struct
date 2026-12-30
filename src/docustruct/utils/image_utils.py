@@ -15,13 +15,11 @@ def optimize_image_for_vision(
     original = image
     if image.mode in ("RGBA", "LA", "P"):
         with ExitStack() as temporary:
-            if image.mode == "P":
+            if image.mode != "RGBA":
                 image = image.convert("RGBA")
                 temporary.callback(image.close)
-            mask = None
-            if image.mode == "RGBA":
-                mask = image.getchannel("A")
-                temporary.callback(mask.close)
+            mask = image.getchannel("A")
+            temporary.callback(mask.close)
             background = Image.new("RGB", image.size, (255, 255, 255))
             try:
                 background.paste(image, mask=mask)
