@@ -29,6 +29,7 @@ def reset_in_memory_state(monkeypatch):
     from docustruct.core.security import export_rate_limiter, rate_limiter
 
     monkeypatch.setattr(settings, "DAILY_DOCUMENT_LIMIT", 0)
+    monkeypatch.setattr(settings, "DATABASE_URL", SecretStr(""))
     monkeypatch.setattr(settings, "OPENAI_BASE_URL", None)
     monkeypatch.setattr(settings, "OPENAI_API_KEY", SecretStr("synthetic-key"))
     monkeypatch.setattr(settings, "GEMINI_API_KEY", SecretStr("synthetic-key"))

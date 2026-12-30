@@ -12,6 +12,7 @@ dependencies = [
     "langchain-google-genai>=4.6.1",
     "langchain-openai>=1.8.11",
     "pillow>=13.0.0",
+    "psycopg[binary]>=3.3.11",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
     "pypdfium2>=5.16.0",
