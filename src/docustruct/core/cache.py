@@ -6,6 +6,7 @@ Operates 100% in memory with zero external dependencies.
 """
 
 import hashlib
+import json
 import logging
 import threading
 import time
@@ -32,13 +33,21 @@ class IdempotentDocumentCache:
 
     @staticmethod
     def compute_cache_key(pdf_bytes: bytes, model_name: str, dpi: int) -> str:
-        """Calcula una clave determinista basada en el hash SHA-256 del binario y la configuración."""
+        """Hash the document and the settings used for extraction."""
         pdf_sha256 = hashlib.sha256(pdf_bytes).hexdigest()
-        clean_model = model_name.strip().lower()
-        return f"{pdf_sha256}:{clean_model}:{dpi}"
+        model_name = model_name or settings.OPENAI_MODEL
+        provider = settings.get_provider_for_model(model_name)
+        base_url = None
+        effort = None
+        if provider != "google":
+            base_url = settings.OPENAI_BASE_URL or None
+            if model_name.lower().startswith(("gpt-5", "o1", "o3", "o4")):
+                effort = settings.OPENAI_REASONING_EFFORT or None
+        config = json.dumps([provider, model_name, dpi, base_url, effort])
+        return f"{pdf_sha256}:{hashlib.sha256(config.encode()).hexdigest()}"
 
     def get(self, key: str) -> Any | None:
-        """Recupera un resultado de caché si existe y no ha expirado su TTL."""
+        """Return the cached result if it has not expired."""
         if not self.enabled:
             return None
 
@@ -48,22 +57,20 @@ class IdempotentDocumentCache:
                 return None
 
             inserted_at, data = self._cache[key]
-            # Verificar expiración por TTL
-            if (time.time() - inserted_at) > self.ttl_seconds:
+            if (time.monotonic() - inserted_at) > self.ttl_seconds:
                 del self._cache[key]
                 self._misses += 1
                 self._evictions += 1
-                logger.debug("Entrada de caché expirada por TTL para clave %s", key[:16])
+                logger.debug("Cache entry expired for key %s", key[:16])
                 return None
 
-            # Mover al final para política Least-Recently-Used (LRU)
             self._cache.move_to_end(key)
             self._hits += 1
-            logger.info("Acierto de caché (HIT) para clave %s... (Total hits: %d)", key[:16], self._hits)
+            logger.info("Cache hit for key %s... (total hits %d)", key[:16], self._hits)
             return data
 
     def set(self, key: str, value: Any) -> None:
-        """Guarda un resultado en la caché con política de desalojo LRU si se alcanza la capacidad máxima."""
+        """Store a result and evict the least recently used entry if full."""
         if not self.enabled:
             return
 
@@ -71,16 +78,15 @@ class IdempotentDocumentCache:
             if key in self._cache:
                 self._cache.move_to_end(key)
             elif len(self._cache) >= self.max_entries:
-                # Desalojar el elemento menos recientemente usado (primero en OrderedDict)
                 evicted_key, _ = self._cache.popitem(last=False)
                 self._evictions += 1
-                logger.debug("Capacidad máxima de caché alcanzada. Desalojado LRU: %s", evicted_key[:16])
+                logger.debug("Cache full. Evicted key %s", evicted_key[:16])
 
-            self._cache[key] = (time.time(), value)
-            logger.debug("Documento indexado en caché con clave %s... (Tamaño actual: %d)", key[:16], len(self._cache))
+            self._cache[key] = (time.monotonic(), value)
+            logger.debug("Cached document with key %s... (size %d)", key[:16], len(self._cache))
 
     def clear(self) -> None:
-        """Vacía completamente la caché y reinicia los contadores."""
+        """Clear all entries and reset the counters."""
         with self._lock:
             self._cache.clear()
             self._hits = 0
@@ -89,7 +95,7 @@ class IdempotentDocumentCache:
 
     @property
     def stats(self) -> dict[str, Any]:
-        """Retorna estadísticas operativas de la caché."""
+        """Return cache statistics."""
         with self._lock:
             return {
                 "enabled": self.enabled,
@@ -105,7 +111,6 @@ class IdempotentDocumentCache:
             }
 
 
-# Instancia singleton para uso en todo el microservicio
 document_cache = IdempotentDocumentCache(
     max_entries=settings.CACHE_MAX_ENTRIES,
     ttl_seconds=settings.CACHE_TTL_SECONDS,
