@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.0.1 - 2026-12-30
+
+- **Uploads and exports.** The service checks rate limits before reading uploads. It rejects export requests
+  before reading the body if `Content-Length` exceeds the size limit.
+  CSV and XLSX share a separate limit of 10 requests per IP per minute per worker by default.
+  Invalid multipart uploads now return `invalid_multipart`.
+- **Daily quota.** Invalid PDFs and missing provider credentials no longer consume quota. Docker now has writable
+  quota storage at `/app/var`. Compose mounts `quota-data` there. With standalone Docker, mount a volume there
+  to keep counts across container replacements.
+  SQLite uses WAL mode. Set `QUOTA_HASH_SECRET` to protect stored IP hashes with a secret key.
+- **Configuration.** Process variables take precedence over `.env`. The service validates model settings and
+  reuses provider clients across pages and retries. `MODEL_TIMEOUT_SECONDS` sets the client network timeout.
+  It defaults to 60 seconds, capped by the document timeout. OpenAI applies it per network operation.
+  Credentialed CORS requests require explicit origins. Allowed methods are GET, POST and OPTIONS.
+- **Privacy and monitoring.** JSON document results and NDJSON streams use `Cache-Control: no-store`.
+  The internal cache separates provider configurations and uses a monotonic clock for expiry.
+  Request IDs are validated and isolated per request.
+  Structured logs retain extra fields. Uptime uses a monotonic clock. Prometheus metrics now escape label values
+  and include latency buckets for longer requests. `METRICS_ENABLED=false` disables both `/metrics`
+  and `/api/v1/telemetry`.
+- **Rendering.** The service releases upload memory and PDF resources sooner. Transparent grayscale images
+  now render on white.
+- **Maintenance.** Updated English route documentation, production settings, table warnings and bug report
+  guidance. CI now checks scripts, enforces coverage and runs web, application lifecycle and PDF rendering tests.
+
 ## 1.0.0 - 2026-12-26
 
 - **Compatibility.** HTTP errors now return a stable `code` and an English `message` in place of `detail`.
