@@ -41,7 +41,7 @@ body:
     id: error
     attributes:
       label: Error
-      description: The HTTP status and the `detail` message, or the log lines.
+      description: The HTTP status and the response fields `code` and `message`, or the log lines.
       render: text
     validations:
       required: false
@@ -57,6 +57,6 @@ body:
     attributes:
       label: Model
       description: "`active_model` in the response of `/api/v1/health`."
-      placeholder: gemini-3.8-flash
+      placeholder: gemini-3.5-flash-lite
     validations:
       required: false

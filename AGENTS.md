@@ -40,7 +40,7 @@ docs/         Git workflow
 ## Conventions
 
 - Everything in the repository is in English. When you touch a file, translate its Spanish docstrings, comments and messages.
-- Exceptions, because clients or the model depend on that text: the API messages (issue #19 changes them), the model prompt and schema descriptions, and the `[DATO_CENSURADO]` marker.
+- Keep the model prompt, schema descriptions and the `[DATO_CENSURADO]` marker in their original language.
 - Settings come only from `src/docustruct/core/config.py`. Do not read environment variables anywhere else.
 - Services raise domain exceptions. The API layer turns them into HTTP errors.
 - Lines are up to 120 characters. Ruff is configured in `pyproject.toml`.

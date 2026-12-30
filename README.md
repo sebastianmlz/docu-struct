@@ -132,7 +132,9 @@ curl -F "file=@document.pdf" http://localhost:8000/api/v1/documents/process
 Inside `data`, the response has:
 
 - `unified_tables`: the tables, already joined.
-- `table_warnings`: tables to review. Each one has a `code` (`extra_cells`, `uneven_halves` or `different_repeated_column`), a `table_id` and the affected `rows`, counted from 0. `rows` is empty when the warning is about the whole table.
+- `table_warnings`: tables to review. Each warning has a `code` (`extra_cells`, `uneven_halves`,
+  `different_repeated_column` or `join_rejected`), a `table_id` and the affected `rows`, counted from 0.
+  `rows` is empty when the warning is about the whole table.
 - `extracted_credentials`: the identity documents found, without duplicates.
 - `extracted_signatures`: the signatures and stamps.
 - `global_metadata`: title, date, folio number and issuing entity of the document.
