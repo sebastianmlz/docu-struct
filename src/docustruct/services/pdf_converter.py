@@ -2,6 +2,7 @@
 
 import logging
 import threading
+from contextlib import closing
 
 import pypdfium2 as pdfium
 from pydantic import BaseModel, Field
@@ -117,16 +118,21 @@ class PDFConverterService:
                             f"({w_pts:.0f}x{h_pts:.0f} > {settings.MAX_PAGE_DIMENSION_POINTS} pts)."
                         )
 
-                    # Render at the scale of the DPI.
-                    rendered_image = page.render(scale=self.render_scale).to_pil()
-                    telemetry_registry.record_page_rasterized()
-                    base64_uri = pil_to_base64_data_uri(rendered_image)
+                    with (
+                        closing(page.render(scale=self.render_scale)) as bitmap,
+                        closing(bitmap.to_pil()) as rendered_image,
+                    ):
+                        telemetry_registry.record_page_rasterized()
+                        width, height = rendered_image.width, rendered_image.height
+                        base64_uri = pil_to_base64_data_uri(rendered_image)
+                    # The closed bitmap still owns its pixel buffer.
+                    del rendered_image, bitmap
 
                     rendered_pages.append(
                         RenderedPage(
                             page_number=page_index + 1,
-                            width_px=rendered_image.width,
-                            height_px=rendered_image.height,
+                            width_px=width,
+                            height_px=height,
                             image_base64_uri=base64_uri,
                         )
                     )
@@ -134,8 +140,8 @@ class PDFConverterService:
                         "Page %d/%d rendered (%dx%d px)",
                         page_index + 1,
                         total_pages,
-                        rendered_image.width,
-                        rendered_image.height,
+                        width,
+                        height,
                     )
                 finally:
                     if page is not None:
