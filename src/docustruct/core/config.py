@@ -3,6 +3,7 @@
 from functools import lru_cache
 from importlib.metadata import version
 from pathlib import Path
+from typing import Literal
 
 from dotenv import load_dotenv
 from pydantic import Field, SecretStr
@@ -29,7 +30,7 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
     # Model and provider
-    LLM_PROVIDER: str = Field(
+    LLM_PROVIDER: Literal["auto", "google", "openai"] = Field(
         default="auto",
         description=(
             "'google', 'openai' or 'auto'. A model name that contains 'gemini', or starts with 'gpt', 'o1', 'o3' or "
@@ -42,7 +43,7 @@ class Settings(BaseSettings):
             "Multimodal model to call, from either provider, e.g. 'gemini-3.5-flash-lite', 'gpt-5.6-terra' or 'gpt-4o'."
         ),
     )
-    OPENAI_REASONING_EFFORT: str | None = Field(
+    OPENAI_REASONING_EFFORT: Literal["low", "medium", "high"] | None = Field(
         default="medium",
         description=(
             "Reasoning effort ('low', 'medium' or 'high') sent to OpenAI models whose name starts with 'gpt-5', 'o1', "
@@ -225,7 +226,7 @@ class Settings(BaseSettings):
         if any(m.startswith(p) for p in ("gpt", "o1", "o3", "o4")):
             return "openai"
         if self.LLM_PROVIDER != "auto":
-            return self.LLM_PROVIDER.lower()
+            return self.LLM_PROVIDER
         if self.is_gemini_configured and not self.is_openai_configured:
             return "google"
         return "openai"

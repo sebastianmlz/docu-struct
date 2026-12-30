@@ -72,7 +72,7 @@ class StructuredJSONFormatter(logging.Formatter):
         if extras:
             log_payload["extra"] = extras
 
-        return json.dumps(log_payload, ensure_ascii=False)
+        return json.dumps(log_payload, ensure_ascii=False, default=str)
 
 
 def setup_logging() -> None:

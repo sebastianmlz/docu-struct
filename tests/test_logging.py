@@ -2,6 +2,7 @@
 
 import json
 import logging
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -28,7 +29,7 @@ def test_request_id_context_and_filter():
         level=logging.INFO,
         pathname=__file__,
         lineno=10,
-        msg="Mensaje de prueba",
+        msg="Test message",
         args=(),
         exc_info=None,
     )
@@ -45,8 +46,8 @@ def test_structured_json_formatter():
         level=logging.WARNING,
         pathname=__file__,
         lineno=42,
-        msg="Alerta de prueba: %s",
-        args=("recurso saturado",),
+        msg="Test warning: %s",
+        args=("resource busy",),
         exc_info=None,
     )
     record.request_id = "req-json-abc"
@@ -56,7 +57,7 @@ def test_structured_json_formatter():
 
     assert parsed["level"] == "WARNING"
     assert parsed["logger"] == "docustruct.test"
-    assert parsed["message"] == "Alerta de prueba: recurso saturado"
+    assert parsed["message"] == "Test warning: resource busy"
     assert parsed["request_id"] == "req-json-abc"
     assert "timestamp" in parsed
     assert parsed["lineno"] == 42
@@ -65,7 +66,7 @@ def test_structured_json_formatter():
 def test_structured_json_formatter_with_exception():
     formatter = StructuredJSONFormatter()
     try:
-        raise ValueError("Error forzado de prueba")
+        raise ValueError("Test error")
     except ValueError:
         import sys
 
@@ -74,7 +75,7 @@ def test_structured_json_formatter_with_exception():
             level=logging.ERROR,
             pathname=__file__,
             lineno=80,
-            msg="Fallo inesperado",
+            msg="Unexpected failure",
             args=(),
             exc_info=sys.exc_info(),
         )
@@ -82,7 +83,7 @@ def test_structured_json_formatter_with_exception():
     output = formatter.format(record)
     parsed = json.loads(output)
     assert "exception" in parsed
-    assert "ValueError: Error forzado de prueba" in parsed["exception"]
+    assert "ValueError: Test error" in parsed["exception"]
 
 
 def test_x_request_id_in_http_response_headers():
@@ -107,18 +108,20 @@ def test_structured_json_formatter_with_extra_fields():
         level=logging.INFO,
         pathname=__file__,
         lineno=105,
-        msg="Operación completada",
+        msg="Operation complete",
         args=(),
         exc_info=None,
     )
     record.client_ip = "192.168.1.50"
     record.document_pages = 7
+    record.path = Path("example")
 
     output = formatter.format(record)
     parsed = json.loads(output)
     assert "extra" in parsed
     assert parsed["extra"]["client_ip"] == "192.168.1.50"
     assert parsed["extra"]["document_pages"] == 7
+    assert parsed["extra"]["path"] == "example"
 
 
 def test_setup_logging_json_mode_and_console_mode():
