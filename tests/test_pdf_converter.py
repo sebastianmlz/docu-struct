@@ -2,7 +2,6 @@
 
 import contextlib
 import io
-import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock
@@ -180,19 +179,18 @@ def test_concurrent_conversions_never_overlap_inside_pdfium(monkeypatch):
     assert open_counts == [1, 1]
 
 
-def test_convert_real_generated_sample_pdf():
-    sample_path = "documento_prueba_heterogeneo.pdf"
-    if not os.path.exists(sample_path):
-        pytest.skip("The sample PDF documento_prueba_heterogeneo.pdf is not present")
-
-    with open(sample_path, "rb") as f:
-        pdf_bytes = f.read()
-
-    service = PDFConverterService(dpi=150)
-    rendered_doc = service.convert(pdf_bytes)
+def test_convert_preserves_page_colors_in_order():
+    shades = [0, 160, 80, 240]
+    with io.BytesIO() as buffer, contextlib.ExitStack() as stack:
+        pages = [stack.enter_context(Image.new("L", (595, 842), shade)) for shade in shades]
+        pages[0].save(buffer, format="PDF", save_all=True, append_images=pages[1:], resolution=72)
+        rendered_doc = PDFConverterService(dpi=150, max_pages=4).convert(buffer.getvalue())
 
     assert rendered_doc.total_pages == 4
-    for p in rendered_doc.pages:
+    assert [p.page_number for p in rendered_doc.pages] == [1, 2, 3, 4]
+    for p, shade in zip(rendered_doc.pages, shades, strict=True):
         assert p.width_px > 1200
         assert p.height_px > 1700
         assert p.image_base64_uri.startswith("data:image/jpeg;base64,")
+        with base64_data_uri_to_pil(p.image_base64_uri) as image:
+            assert image.getpixel((100, 100)) == pytest.approx((shade, shade, shade), abs=2)
