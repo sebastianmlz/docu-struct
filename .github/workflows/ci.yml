@@ -66,6 +66,9 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: uv run --no-sync poe check
+        env:
+          PYTEST_ADDOPTS: "--cov --cov-fail-under=95"
+      - run: node --test tests/app.test.cjs
 
   audit:
     needs: changes
