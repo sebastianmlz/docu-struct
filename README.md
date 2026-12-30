@@ -184,7 +184,7 @@ Use the stable `code` for program logic. The English `message` may change.
 
 | HTTP status | Codes |
 | --- | --- |
-| 400 | `invalid_file_type`, `upload_read_failed`, `empty_file`, `invalid_pdf_signature`, `corrupt_pdf`, `empty_pdf`, `page_limit_exceeded`, `page_too_large`, `cors_denied` |
+| 400 | `invalid_multipart`, `invalid_file_type`, `upload_read_failed`, `empty_file`, `invalid_pdf_signature`, `corrupt_pdf`, `empty_pdf`, `page_limit_exceeded`, `page_too_large`, `cors_denied` |
 | 404 | `not_found`, `metrics_disabled` |
 | 405 | `method_not_allowed` |
 | 413 | `file_too_large`, `table_too_large` |

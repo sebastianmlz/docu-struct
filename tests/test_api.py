@@ -384,12 +384,14 @@ def test_upload_read_error_is_private(caplog):
     assert "private text" not in caplog.text
 
 
-def test_multipart_without_boundary():
+@pytest.mark.parametrize("route", ["process", "process/stream"])
+def test_multipart_without_boundary(route, caplog):
     response = client.post(
-        "/api/v1/documents/process", headers={"Content-Type": "multipart/form-data"}, content=b"text"
+        f"/api/v1/documents/{route}", headers={"Content-Type": "multipart/form-data"}, content=b"private text"
     )
     assert response.status_code == 400
-    assert response.json() == {"code": "http_error", "message": "The request could not be processed."}
+    assert response.json() == {"code": "invalid_multipart", "message": "The multipart upload is invalid."}
+    assert "private text" not in caplog.text
 
 
 def test_middleware_error_is_private(caplog):
