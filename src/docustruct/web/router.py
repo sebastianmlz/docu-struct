@@ -17,7 +17,7 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 @web_router.get("/")
 async def render_home(request: Request):
-    """Renderiza la vista principal de la aplicación."""
+    """Render the home page."""
     return templates.TemplateResponse(
         request=request,
         name="index.html",
