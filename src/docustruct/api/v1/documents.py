@@ -156,6 +156,7 @@ async def prepare_document(
 
     try:
         pdf_bytes = await file.read()
+        await file.close()
     except Exception as exc:
         logger.error("Could not read the uploaded file (ID: %s)", document_id)
         raise HTTPException(
@@ -196,6 +197,7 @@ async def prepare_document(
         result_copy.message = "Document served from the cache."
         telemetry_registry.record_document_processed()
         logger.info("Served from the cache (ID: %s) in %.4fs", document_id, elapsed_time)
+        del pdf_bytes
         yield result_copy
         return
 
@@ -211,7 +213,9 @@ async def prepare_document(
     try:
         async with AsyncExitStack() as slot:
             await slot.enter_async_context(concurrency_guard.acquire_slot())
-            yield ProcessingJob(document_id, filename, pdf_bytes, cache_key, start_time, slot, get_client_ip(request))
+            job = ProcessingJob(document_id, filename, pdf_bytes, cache_key, start_time, slot, get_client_ip(request))
+            del pdf_bytes
+            yield job
     except ServerCapacityExceededError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -254,6 +258,7 @@ async def analyze(job: ProcessingJob, progress: Callable[[int, int], None] | Non
         # Rendering with pypdfium2, in memory and in a thread so the event loop stays free.
         pdf_converter = PDFConverterService()
         render = asyncio.create_task(asyncio.to_thread(pdf_converter.convert, job.pdf_bytes))
+        job.pdf_bytes = b""
         worker = render
         rendered_doc = await asyncio.shield(render)
 
