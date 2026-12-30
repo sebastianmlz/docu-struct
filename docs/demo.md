@@ -29,3 +29,64 @@ Measure the longest request the host permits, including idle limits for streamin
 and check whether the application can return its own timeout response. Measure startup after
 scale-to-zero across several runs. Local startup excludes image pulls and platform scheduling.
 These local results leave the hosting decision open.
+
+## Shared daily quotas on Vercel with Neon
+
+Serverless functions do not share a persistent local filesystem across invocations or instances.
+To enforce `DAILY_DOCUMENT_LIMIT` consistently on Vercel, back the quota counter with Neon
+PostgreSQL via `DATABASE_URL`.
+
+### 1. Neon schema setup
+
+Create a Neon database and copy its **pooled** connection string (hostname containing `-pooler`)
+with `sslmode=require`, for example:
+
+```text
+postgresql://<user>:<password>@<endpoint>-pooler.<region>.aws.neon.tech/<database>?sslmode=require
+```
+
+DocuStruct connects with `prepare_threshold=None` so it works with Neon's PgBouncer transaction
+pooling, and it creates the `usage` table automatically on cold start if needed. You can also
+pre-create the table in the Neon SQL Editor:
+
+```sql
+CREATE TABLE IF NOT EXISTS usage (
+    day TEXT,
+    visitor BYTEA,
+    attempts BIGINT,
+    PRIMARY KEY (day, visitor)
+);
+```
+
+### 2. Vercel environment variables
+
+Configure these environment variables in your Vercel project (for Preview and Production):
+
+| Variable | Recommended value | Notes |
+| --- | --- | --- |
+| `DATABASE_URL` | Neon pooled URL (`?sslmode=require`) | Stored as a secret; enables PostgreSQL quota storage. |
+| `DAILY_DOCUMENT_LIMIT` | Positive integer (e.g., `5`) | Uncached document attempts per client IP per UTC day. |
+| `QUOTA_HASH_SECRET` | Strong random secret | Enables HMAC-SHA256 for visitor digests; use the same value across all instances. |
+| `CLIENT_IP_HEADER` | `X-Forwarded-For` | Reads the client IP injected by Vercel's edge proxy. |
+| `CACHE_ENABLED` | `false` | Prevents sharing cached extraction results across public demo visitors. |
+| `LANGSMITH_TRACING` | `false` (or unset) | Keeps tracing off so uploaded page images and extracted content are not sent to LangSmith. |
+
+### 3. Local fallback
+
+For local development and single-host self-hosted installations, leave `DATABASE_URL` unset or empty.
+DocuStruct automatically falls back to SQLite at `DAILY_QUOTA_DB` (`var/quota.sqlite3` by default).
+
+### 4. Verify shared quota persistence in Vercel Preview
+
+1. Set the Preview environment variables above, temporarily using `DAILY_DOCUMENT_LIMIT=1` (or your desired test limit).
+2. Deploy a Preview branch and upload a small synthetic PDF to `POST /api/v1/documents/process` (or `/api/v1/documents/process/stream`). Confirm HTTP `200`.
+3. Immediately upload again from the same IP and confirm HTTP `429` with `{"code":"daily_limit_exceeded",...}` and a `Retry-After` header.
+4. Trigger a fresh serverless instance (wait for scale-to-zero or trigger a Preview redeploy with no code change) and upload again from the same IP. Confirm the response is still HTTP `429` `daily_limit_exceeded`, proving the counter persisted outside the function instance.
+5. In the Neon SQL Editor, verify a single row exists for today's UTC date with no raw IP stored:
+
+   ```sql
+   SELECT day, octet_length(visitor) AS digest_bytes, attempts FROM usage ORDER BY day DESC;
+   ```
+
+   Expect `digest_bytes = 32` and `attempts = 1` (or your configured limit).
+6. Restore `DAILY_DOCUMENT_LIMIT` to the intended demo value when done.

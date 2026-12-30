@@ -20,7 +20,7 @@ Each response uses the current upload's sanitized filename and a new document ID
 The cache status can reveal that someone uploaded the same PDF recently.
 Set `CACHE_ENABLED=false` for a public demo.
 The optional [daily limit](#daily-document-limit)
-stores IP-derived counters in SQLite.
+stores IP-derived counters in SQLite or PostgreSQL.
 
 ## How it works
 
@@ -223,10 +223,28 @@ After all pages pass validation and render successfully, the service reserves on
 extraction. The attempt counts even if extraction fails. The limit resets at midnight UTC.
 
 Set `DAILY_QUOTA_DB` (default `var/quota.sqlite3`) to a file in a writable, persistent directory
-shared by all workers on one host. Separate databases enforce separate limits. Behind a proxy, configure
+shared by all workers on one host. For multi-host or serverless deployments (such as Vercel), set
+`DATABASE_URL` to a PostgreSQL connection string (for example, a Neon pooled connection string with
+`sslmode=require`). When `DATABASE_URL` is unset or empty, DocuStruct falls back to SQLite at
+`DAILY_QUOTA_DB`. Separate databases enforce separate limits. Behind a proxy, configure
 `CLIENT_IP_HEADER` as described above only if the proxy controls that header and clients cannot bypass it.
 
-SQLite stores the UTC date, a digest of the date and normalized client IP, and the attempt count.
+For PostgreSQL, DocuStruct creates the `usage` table automatically on first use if it does not exist,
+or you can pre-create it:
+
+```sql
+CREATE TABLE IF NOT EXISTS usage (
+    day TEXT,
+    visitor BYTEA,
+    attempts BIGINT,
+    PRIMARY KEY (day, visitor)
+);
+```
+
+See [docs/demo.md](docs/demo.md#shared-daily-quotas-on-vercel-with-neon) for Neon setup, Vercel
+environment variables and Preview verification steps.
+
+SQLite and PostgreSQL store the UTC date, a digest of the date and normalized client IP, and the attempt count.
 With `QUOTA_HASH_SECRET` unset or empty, the digest uses SHA-256. Anyone with the database can compare
 guessed IP addresses against these hashes. Set `QUOTA_HASH_SECRET` to a strong random secret to use
 HMAC-SHA256. Keep the secret separate from the database and use the same value on all workers.

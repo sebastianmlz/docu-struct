@@ -5,12 +5,13 @@ import hashlib
 import hmac
 import sqlite3
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from multiprocessing import get_context
-from threading import Barrier, Event
+from threading import Barrier, Event, Lock
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
@@ -179,6 +180,7 @@ def test_daily_limit_fits_sqlite_integer():
 
 def _reserve_in_worker(path):
     settings.DAILY_QUOTA_DB = path
+    settings.DATABASE_URL = SecretStr("")
     settings.DAILY_DOCUMENT_LIMIT = 1
     with patch("docustruct.core.quota.datetime") as clock:
         clock.now.return_value = datetime(2026, 1, 1, tzinfo=UTC)
@@ -320,3 +322,276 @@ def test_unavailable_database_blocks_extraction(quota, tmp_path, monkeypatch, ro
     assert response.json()["code"] == "quota_unavailable"
     assert response.headers["Retry-After"] == "60"
     quota.assert_not_awaited()
+
+
+class _FakePostgresStore:
+    """In-memory transactional simulator for psycopg 3 quota queries."""
+
+    def __init__(self, *, race_on_create: bool = False):
+        self.lock = Lock()
+        self.table_exists = False
+        self.rows: dict[tuple[str, bytes], int] = {}
+        self.connect_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+        self.executed: list[tuple[str, tuple[object, ...] | None]] = []
+        self.commits = 0
+        self.rollbacks = 0
+        self.race_on_create = race_on_create
+        self.on_execute: list[object] = []
+
+    def connect(self, *args: object, **kwargs: object) -> "_FakePostgresConnection":
+        self.connect_calls.append((args, kwargs))
+        return _FakePostgresConnection(self)
+
+
+class _FakePostgresConnection:
+    def __init__(self, store: _FakePostgresStore):
+        self._store = store
+        self._tx_table_exists = False
+        self._tx_rows: dict[tuple[str, bytes], int] = {}
+        self._closed = False
+
+    def __enter__(self) -> "_FakePostgresConnection":
+        self._store.lock.acquire()
+        self._tx_table_exists = self._store.table_exists
+        self._tx_rows = dict(self._store.rows)
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        try:
+            if exc_type is None:
+                self._store.table_exists = self._store.table_exists or self._tx_table_exists
+                self._store.rows = dict(self._tx_rows)
+                self._store.commits += 1
+            else:
+                self._store.rollbacks += 1
+        finally:
+            self._closed = True
+            self._store.lock.release()
+
+    @contextmanager
+    def transaction(self):
+        saved_exists = self._tx_table_exists
+        saved_rows = dict(self._tx_rows)
+        try:
+            yield
+        except BaseException:
+            self._tx_table_exists = saved_exists
+            self._tx_rows = saved_rows
+            raise
+
+    def cursor(self) -> "_FakePostgresCursor":
+        return _FakePostgresCursor(self)
+
+
+class _FakePostgresCursor:
+    def __init__(self, conn: _FakePostgresConnection):
+        self._conn = conn
+        self.rowcount = -1
+        self._result: tuple[object, ...] | None = None
+
+    def __enter__(self) -> "_FakePostgresCursor":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        return None
+
+    def execute(self, sql: str, params: tuple[object, ...] | None = None) -> None:
+        normalized = " ".join(sql.split())
+        self._conn._store.executed.append((normalized, params))
+        self.rowcount = -1
+        self._result = None
+
+        if normalized == "SET LOCAL lock_timeout = '5000ms'":
+            pass
+        elif normalized == "SELECT to_regclass('usage')":
+            exists = self._conn._store.table_exists or self._conn._tx_table_exists
+            self._result = ("usage",) if exists else (None,)
+        elif normalized.startswith("CREATE TABLE IF NOT EXISTS usage"):
+            if self._conn._store.race_on_create:
+                self._conn._store.race_on_create = False
+                self._conn._store.table_exists = True
+                self._conn._tx_table_exists = True
+                raise psycopg.errors.UniqueViolation("duplicate key value violates unique constraint")
+            self._conn._tx_table_exists = True
+        elif normalized == "DELETE FROM usage WHERE day < %s":
+            assert params is not None and len(params) == 1
+            cutoff = str(params[0])
+            stale = [key for key in self._conn._tx_rows if key[0] < cutoff]
+            for key in stale:
+                del self._conn._tx_rows[key]
+            self.rowcount = len(stale)
+        elif normalized.startswith("INSERT INTO usage (day, visitor, attempts) VALUES (%s, %s, 1)"):
+            assert params is not None and len(params) == 3
+            day = str(params[0])
+            visitor = params[1]
+            assert isinstance(visitor, bytes)
+            limit = params[2]
+            assert isinstance(limit, int)
+            key = (day, visitor)
+            current = self._conn._tx_rows.get(key)
+            if current is None:
+                self._conn._tx_rows[key] = 1
+                self.rowcount = 1
+            elif current < limit:
+                self._conn._tx_rows[key] = current + 1
+                self.rowcount = 1
+            else:
+                self.rowcount = 0
+        else:
+            raise AssertionError(f"Unexpected SQL: {normalized}")
+
+        for callback in self._conn._store.on_execute:
+            assert callable(callback)
+            callback(normalized)
+
+    def fetchone(self) -> tuple[object, ...] | None:
+        return self._result
+
+
+_SYNTHETIC_PG_URL = "postgresql://user:synthetic-secret@ep-demo-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require"
+
+
+@pytest.fixture
+def pg_quota(quota, monkeypatch):
+    store = _FakePostgresStore()
+    monkeypatch.setattr(settings, "DATABASE_URL", SecretStr(_SYNTHETIC_PG_URL))
+    monkeypatch.setattr(psycopg, "connect", store.connect)
+    return store
+
+
+def test_postgres_connection_options_and_sql(pg_quota):
+    assert reserve_document("192.0.2.1") == 0
+    assert reserve_document("192.0.2.1") > 0
+
+    assert not settings.DAILY_QUOTA_DB.exists()
+    assert len(pg_quota.connect_calls) == 2
+    for args, kwargs in pg_quota.connect_calls:
+        assert args == (_SYNTHETIC_PG_URL,)
+        assert kwargs == {"connect_timeout": 5, "prepare_threshold": None}
+        assert "options" not in kwargs
+
+    sql_statements = [sql for sql, _ in pg_quota.executed]
+    assert sql_statements.count("SET LOCAL lock_timeout = '5000ms'") == 2
+    assert sum(sql.startswith("CREATE TABLE IF NOT EXISTS usage") for sql in sql_statements) == 1
+    assert any("ON CONFLICT (day, visitor) DO UPDATE" in sql for sql in sql_statements)
+    assert pg_quota.commits == 2
+    assert pg_quota.rollbacks == 0
+
+
+def test_postgres_atomic_reservations_and_utc_rollover(pg_quota):
+    with patch("docustruct.core.quota.datetime") as clock:
+        clock.now.return_value = datetime(2026, 1, 1, 23, 59, 59, tzinfo=UTC)
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            results = list(workers.map(reserve_document, ["192.0.2.1"] * 8))
+        assert sorted(results) == [0] + [1] * 7
+        assert len(pg_quota.rows) == 1
+
+        clock.now.return_value = datetime(2026, 1, 2, tzinfo=UTC)
+        assert reserve_document("192.0.2.1") == 0
+        assert all(day == "2026-01-02" for day, _ in pg_quota.rows)
+        clock.now.assert_called_with(UTC)
+
+
+@pytest.mark.parametrize("secret", [None, "", "synthetic-key"])
+def test_postgres_visitor_digest_and_ip_normalization(pg_quota, monkeypatch, secret):
+    if secret is None:
+        monkeypatch.delenv("QUOTA_HASH_SECRET", raising=False)
+    else:
+        monkeypatch.setenv("QUOTA_HASH_SECRET", secret)
+    loaded = Settings(_env_file=None)
+    monkeypatch.setattr(settings, "QUOTA_HASH_SECRET", loaded.QUOTA_HASH_SECRET)
+
+    with patch("docustruct.core.quota.datetime") as clock:
+        clock.now.return_value = datetime(2026, 1, 1, tzinfo=UTC)
+        assert reserve_document("2001:0DB8:0:0:0:0:0:1") == 0
+        assert reserve_document("2001:db8::1") == 86400
+
+    message = b"2026-01-01:2001:db8::1"
+    expected = hmac.digest(secret.encode(), message, "sha256") if secret else hashlib.sha256(message).digest()
+    assert list(pg_quota.rows.keys()) == [("2026-01-01", expected)]
+
+
+def test_postgres_concurrent_table_creation_race(quota, monkeypatch):
+    store = _FakePostgresStore(race_on_create=True)
+    monkeypatch.setattr(settings, "DATABASE_URL", SecretStr(_SYNTHETIC_PG_URL))
+    monkeypatch.setattr(psycopg, "connect", store.connect)
+
+    assert reserve_document("192.0.2.1") == 0
+    assert store.table_exists is True
+    assert store.commits == 1
+    assert store.rollbacks == 0
+
+
+def test_postgres_cancellation_before_connect(pg_quota):
+    cancelled = Event()
+    cancelled.set()
+    with pytest.raises(QuotaUnavailableError):
+        reserve_document("192.0.2.1", cancelled)
+    assert pg_quota.connect_calls == []
+
+
+def test_postgres_cancellation_during_insert_rolls_back(pg_quota):
+    cancelled = Event()
+
+    def cancel_on_insert(sql: str) -> None:
+        if sql.startswith("INSERT INTO usage"):
+            cancelled.set()
+
+    pg_quota.on_execute.append(cancel_on_insert)
+    with pytest.raises(QuotaUnavailableError):
+        reserve_document("192.0.2.1", cancelled)
+
+    assert cancelled.is_set()
+    assert pg_quota.rollbacks == 1
+    assert pg_quota.commits == 0
+    assert pg_quota.rows == {}
+
+    pg_quota.on_execute.clear()
+    assert reserve_document("192.0.2.1") == 0
+    assert pg_quota.commits == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        psycopg.OperationalError(f"could not connect to {_SYNTHETIC_PG_URL}"),
+        OSError(f"network unreachable for {_SYNTHETIC_PG_URL}"),
+        ValueError(f"invalid URI {_SYNTHETIC_PG_URL}"),
+    ],
+)
+def test_postgres_errors_hide_database_url(quota, monkeypatch, error):
+    monkeypatch.setattr(settings, "DATABASE_URL", SecretStr(_SYNTHETIC_PG_URL))
+    monkeypatch.setattr(psycopg, "connect", MagicMock(side_effect=error))
+
+    with pytest.raises(QuotaUnavailableError) as exc_info:
+        reserve_document("192.0.2.1")
+
+    assert exc_info.value.__cause__ is None
+    assert "synthetic-secret" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize("route", [PROCESS, PROCESS + "/stream"])
+def test_postgres_api_quota_429_and_503(quota, pg_quota, monkeypatch, route):
+    client = TestClient(app)
+    files = {"file": ("test.pdf", create_synthetic_pdf(1), "application/pdf")}
+    headers = {"X-Forwarded-For": "192.0.2.1"}
+
+    assert client.post(route, files=files, headers=headers).status_code == 200
+    blocked = client.post(route, files=files, headers=headers)
+    assert blocked.status_code == 429
+    assert blocked.json()["code"] == "daily_limit_exceeded"
+    assert 1 <= int(blocked.headers["Retry-After"]) <= 86400
+    quota.assert_awaited_once()
+
+    monkeypatch.setattr(psycopg, "connect", MagicMock(side_effect=psycopg.OperationalError("connection refused")))
+    unavailable = client.post(route, files=files, headers={"X-Forwarded-For": "192.0.2.2"})
+    assert unavailable.status_code == 503
+    assert unavailable.json()["code"] == "quota_unavailable"
+    assert unavailable.headers["Retry-After"] == "60"
+    quota.assert_awaited_once()
+
+
+def test_whitespace_database_url_falls_back_to_sqlite(quota, monkeypatch):
+    monkeypatch.setattr(settings, "DATABASE_URL", SecretStr("   "))
+    assert reserve_document("192.0.2.1") == 0
+    assert settings.DAILY_QUOTA_DB.exists()
