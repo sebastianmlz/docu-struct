@@ -9,7 +9,11 @@ import time
 from collections import defaultdict
 from typing import Any
 
-LATENCY_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0)
+LATENCY_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0, 1800.0)
+
+
+def _escape_label(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
 class InMemoryMetricsRegistry:
@@ -17,7 +21,7 @@ class InMemoryMetricsRegistry:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._start_time = time.time()
+        self._start_time = time.monotonic()
 
         # (method, endpoint, status_code) -> count
         self._http_requests: dict[tuple[str, str, int], int] = defaultdict(int)
@@ -85,7 +89,7 @@ class InMemoryMetricsRegistry:
     def to_json(self) -> dict[str, Any]:
         """Summary of the metrics, as served by /api/v1/telemetry."""
         with self._lock:
-            uptime = time.time() - self._start_time
+            uptime = time.monotonic() - self._start_time
             avg_duration = self._duration_sum / self._duration_count if self._duration_count > 0 else 0.0
 
             requests_summary = [
@@ -123,7 +127,7 @@ class InMemoryMetricsRegistry:
         ]
 
         with self._lock:
-            uptime = round(time.time() - self._start_time, 2)
+            uptime = round(time.monotonic() - self._start_time, 2)
             lines.append(f"docustruct_uptime_seconds {uptime}")
 
             # Concurrency gauge
@@ -171,7 +175,8 @@ class InMemoryMetricsRegistry:
             )
             for (method, endpoint, status_code), count in sorted(self._http_requests.items()):
                 lines.append(
-                    f'docustruct_http_requests_total{{method="{method}",endpoint="{endpoint}",status="{status_code}"}} {count}'
+                    f'docustruct_http_requests_total{{method="{_escape_label(method)}",'
+                    f'endpoint="{_escape_label(endpoint)}",status="{status_code}"}} {count}'
                 )
 
             # HTTP duration histogram

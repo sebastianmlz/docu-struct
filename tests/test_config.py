@@ -52,6 +52,23 @@ def test_test_settings_fixture(test_settings: Settings):
     assert test_settings.is_openai_configured is True
 
 
+@pytest.mark.parametrize("provider", ["auto", "google", "openai"])
+def test_valid_provider(provider):
+    assert provider == Settings(_env_file=None, LLM_PROVIDER=provider).LLM_PROVIDER
+
+
+@pytest.mark.parametrize("effort", ["low", "medium", "high", None])
+def test_valid_reasoning_effort(effort):
+    assert effort == Settings(_env_file=None, OPENAI_REASONING_EFFORT=effort).OPENAI_REASONING_EFFORT
+
+
+@pytest.mark.parametrize("field", ["LLM_PROVIDER", "OPENAI_REASONING_EFFORT"])
+def test_invalid_model_setting(monkeypatch, field):
+    monkeypatch.setenv(field, "invalid")
+    with pytest.raises(ValidationError, match=field):
+        Settings(_env_file=None)
+
+
 def test_provider_resolution_for_different_models():
     """Resolve each provider from its model name."""
     s = Settings(_env_file=None)

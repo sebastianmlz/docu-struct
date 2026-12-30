@@ -112,7 +112,10 @@ class PDFRoute(APIRoute):
                     # FastAPI reuses this form for validation and closes it after the request.
                     request._form = await parser.parse()
                 except MultiPartException as exc:
-                    raise HTTPException(400) from exc
+                    raise HTTPException(
+                        status.HTTP_400_BAD_REQUEST,
+                        ApiError(code="invalid_multipart", message="The multipart upload is invalid."),
+                    ) from exc
             else:
                 request._form = FormData()
             response = await handler(request)

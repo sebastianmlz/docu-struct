@@ -1,6 +1,6 @@
 """Unit tests for the in-memory telemetry and Prometheus metrics collector."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 from prometheus_client.parser import text_string_to_metric_families
@@ -85,10 +85,28 @@ def _samples(exposition: str, family_name: str):
     return families[family_name].samples
 
 
+def test_prometheus_labels_round_trip():
+    reg = InMemoryMetricsRegistry()
+    method = 'GET"\\\n'
+    endpoint = '/"\\\ninjected 1'
+    reg.record_request(method, endpoint, 200, 1)
+    (sample,) = _samples(reg.generate_prometheus_exposition(), "docustruct_http_requests")
+    assert sample.labels == {"method": method, "endpoint": endpoint, "status": "200"}
+
+
+def test_uptime_ignores_wall_clock_changes():
+    with patch("docustruct.core.telemetry.time") as clock:
+        clock.time.side_effect = [100, 50, 50]
+        clock.monotonic.side_effect = [10, 15, 15]
+        reg = InMemoryMetricsRegistry()
+        assert reg.to_json()["uptime_seconds"] == 5
+        assert _samples(reg.generate_prometheus_exposition(), "docustruct_uptime_seconds")[0].value == 5
+
+
 def test_latency_histogram_counts_each_request_once():
     reg = InMemoryMetricsRegistry()
-    # One below the first limit, one equal to a limit, one between two and one above the last.
-    for duration in (0.01, 0.1, 0.3, 200.0):
+    durations = (0.01, 0.1, 0.3, 200.0, 600.0, 1800.0, 1801.0)
+    for duration in durations:
         reg.record_request("GET", "/api/v1/health", 200, duration)
 
     samples = _samples(reg.generate_prometheus_exposition(), "docustruct_http_request_duration_seconds")
@@ -97,9 +115,11 @@ def test_latency_histogram_counts_each_request_once():
 
     counts = [count for _, count in buckets]
     assert counts == sorted(counts)
-    assert dict(buckets)[float("inf")] == totals["count"] == 4
-    assert buckets == list(zip((*LATENCY_BUCKETS, float("inf")), (1, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4), strict=True))
-    assert totals["sum"] == 200.41
+    assert dict(buckets)[float("inf")] == totals["count"] == len(durations)
+    assert dict(buckets)[600] == 5
+    assert dict(buckets)[1800] == 6
+    assert buckets == [(limit, sum(d <= limit for d in durations)) for limit in (*LATENCY_BUCKETS, float("inf"))]
+    assert totals["sum"] == 4401.41
 
 
 def test_endpoint_label_is_the_route_template(monkeypatch):
