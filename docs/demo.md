@@ -109,3 +109,35 @@ DocuStruct automatically falls back to SQLite at `DAILY_QUOTA_DB` (`var/quota.sq
 
    Expect `digest_bytes = 32` and `attempts = 1` (or your configured limit).
 6. Restore `DAILY_DOCUMENT_LIMIT` to the intended demo value when done.
+
+## Production measurements on Vercel (2026-12-31)
+
+The public demo is deployed on **Vercel Hobby (Fluid Compute)** at
+`https://docu-struct.vercel.app`, backed by **Neon PostgreSQL** (`DATABASE_URL` pooled) with
+`MAX_UPLOAD_SIZE_MB=4`, `DOCUMENT_TIMEOUT_SECONDS=120`, `DAILY_DOCUMENT_LIMIT=5`,
+`CLIENT_IP_HEADER=X-Forwarded-For`, `CACHE_ENABLED=false`, and `LANGSMITH_TRACING=false`.
+
+| Check through Vercel's public proxy | HTTP status | Elapsed | Notes |
+| --- | --- | --- | --- |
+| Cold start after redeploy (`GET /api/v1/health`) | 200 | 0.850 s – 1.871 s | Measured on fresh deployments; warm responses took 0.258 s – 0.434 s. |
+| Home page (`GET /`) | 200 | 0.282 s – 0.412 s | Privacy notice and `4 MB` upload limit rendered. |
+| Upload `4 MiB + 1 B` (4,194,305 bytes) | 413 | 13.848 s | `application/json` `file_too_large` from DocuStruct (confirms 4 MiB + multipart overhead reaches the app). |
+| Upload `4.6 MiB` (4,823,449 bytes) | 413 | 13.832 s | `text/plain` `FUNCTION_PAYLOAD_TOO_LARGE` from Vercel's 4.5 MB edge cap. |
+| Streaming 1-page synthetic PDF (`POST /api/v1/documents/process/stream`, 549 bytes) | 200 | 3.221 s | `application/x-ndjson`; 3 progressive events at 1.582 s, 3.219 s, and 3.220 s. |
+| Post-redeploy quota check (temporary `DAILY_DOCUMENT_LIMIT=1`) | 429 | 0.425 s | `daily_limit_exceeded` + `Retry-After: 23688` with 0 model calls; Neon `usage` row confirmed `digest_bytes = 32` and `attempts = 1`. |
+
+With Fluid Compute on Vercel Hobby (300 s maximum function duration), setting
+`DOCUMENT_TIMEOUT_SECONDS=120` ensures DocuStruct returns its own structured HTTP `504` before
+the platform terminates long-running requests.
+
+### Provider request budget
+
+`VisionExtractorService.aextract_page` sends 1 model request per page in the normal path and
+retries transient errors up to `max_attempts = 4`. A document with `P` pages
+(`1 <= P <= MAX_PAGES_PER_DOCUMENT`, default `10`) therefore consumes `P` model requests normally
+and up to `4 * P` under sustained retries.
+
+With the Gemini free-tier budget (~20 requests/day), `DAILY_DOCUMENT_LIMIT=5` comfortably covers
+typical 1–2 page synthetic demo documents. If public usage grows or larger multi-page PDFs risk
+exhausting the daily provider quota, lower `MAX_PAGES_PER_DOCUMENT` (for example, to `3` or `5`)
+or `DAILY_DOCUMENT_LIMIT` in Vercel without code changes.
